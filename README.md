@@ -11,6 +11,15 @@ A Chrome/Edge extension (Manifest V3) that fills job application forms from your
 3. **Match** — each detected field is mapped to a key in the field ontology (`src/shared/schema.js`: `firstName`, `email`, `resumeFile`, `workAuthorization`, …) using fuzzy label matching, with per-host learned overrides that win over the ontology once you correct a mistake.
 4. **Review, then Fill** — a Shadow-DOM panel lists every proposal with its value and status. Press **Fill** and it writes each value using native input setters (so React's change tracking fires), then verifies what landed. Unfilled/unmatched fields report `needs-manual` instead of faking success.
 
+## Technical highlights
+
+- **Framework-safe filling:** values are written with native input setters, so React's change tracking fires, and each fill is verified afterwards. Fields that didn't take are reported as needs-manual, never as success.
+- **Isolated review panel:** the panel is a Shadow DOM component, kept apart from the host page.
+- **Split worlds:** only the ISOLATED-world bridge touches chrome.* APIs. The MAIN-world entry handles the page.
+- **Detection beyond labels:** it covers label[for], wrapped labels, aria-label and aria-labelledby, fieldset legends, open shadow roots and table-cell layouts, and it works on any ATS because detection is structure-based, not host-based.
+- **Learned corrections:** a mapping you correct is stored per host and wins over the default ontology next time.
+- **Tested without a framework:** a jsdom suite runs with npm test, and a separate browser page covers the DataTransfer file-attach path that jsdom can't run.
+
 ## Installation
 
 1. Open `chrome://extensions` (or `edge://extensions`).
