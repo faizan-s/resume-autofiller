@@ -23,6 +23,7 @@ function fixture(name, host) {
 require(SRC('shared/schema.js'));
 require(SRC('shared/parse.js'));
 require(SRC('shared/skills.js'));
+require(SRC('shared/jd.js'));
 require(SRC('shared/format.js'));
 require(SRC('content/detect.js'));
 require(SRC('content/match.js'));
@@ -50,6 +51,7 @@ async function main() {
   ok(/src\/shared\/schema\.js/.test(bg), 'injection includes shared/schema.js (both realms need the field ontology)');
   ok(/src\/shared\/skills\.js/.test(bg), 'injection includes shared/skills.js (the fill of a skills field happens in the page realm)');
   ok(/src\/shared\/format\.js/.test(bg), 'injection includes shared/format.js (value normalizers run in both realms)');
+  ok(/src\/shared\/jd\.js/.test(bg), 'injection includes shared/jd.js (the ISOLATED bridge extracts the job description)');
   for (const f of files)
     ok(fs.existsSync(path.join(__dirname, '..', f)), `injected file exists: ${f}`);
 
@@ -149,6 +151,38 @@ async function main() {
     JSON.stringify({ type: 'RA:LEARN', host: 'greenhouse.example.com', fp: 'abc', key: 'city' }),
     'a learned remap with the matching nonce travels out through the bridge');
   delete globalThis.chrome; delete globalThis.window; delete globalThis.location; delete globalThis.document;
+
+  console.log('--- job-description extraction (ISOLATED bridge pushes RA:JD) ---');
+  const wJd = fixture('jd_mock.html').window;
+  const relayedJd = [], postedJd = [];
+  globalThis.window = wJd;
+  globalThis.document = wJd.document;
+  globalThis.location = wJd.location;
+  globalThis.chrome = { runtime: { onMessage: { addListener: (l) => relayedJd.push(l) }, sendMessage: (m) => { postedJd.push(m); return Promise.resolve(); } } };
+  wJd.postMessage = (m, o) => postedJd.push([m, o]);
+  delete globalThis.__rafBridge;   // fresh injection into a new page: the re-injection guard must not block it
+  eval(bridgeSrc);
+  eq(relayedJd.length, 1, 'the bridge registers one listener on the JD page');
+  await new Promise((resolve) => relayedJd[0]({ type: 'RA:STATE', state: { profile: {}, file: null, learned: {}, eeoOptIn: false, host: 'jd.example.com' } }, {}, () => resolve()));
+  const jdMsg = postedJd.find((m) => !Array.isArray(m) && m.type === 'RA:JD');
+  ok(jdMsg && /Kubernetes/.test(jdMsg.text) && /Terraform/.test(jdMsg.text), 'the bridge extracts the ld+json JobPosting description and pushes RA:JD');
+  ok(jdMsg && !/<[a-z]/i.test(jdMsg.text), 'the pushed JD text is plain text with HTML stripped');
+  delete globalThis.chrome; delete globalThis.window; delete globalThis.location; delete globalThis.document;
+
+  console.log('--- job-description skill gap (P3, zero network) ---');
+  const jdw = fixture('jd_mock.html').window;
+  const jdText = RAF.jd.extractText(jdw.document);
+  ok(/Kubernetes/.test(jdText) && /Terraform/.test(jdText) && /Salesforce/.test(jdText), 'extractText reads the ld+json JobPosting description');
+  ok(!/<[a-z]/i.test(jdText), 'extractText strips HTML from the description');
+  const artDoc = new JSDOM('<article><p>We need Go and Docker.</p></article>', { url: 'https://x.example' }).window.document;
+  eq(RAF.jd.extractText(artDoc), 'We need Go and Docker.', 'extractText falls back to the article container');
+  const g1 = RAF.jd.gap('We need React, Kubernetes, Terraform and Docker.', 'React, Python');
+  eq(JSON.stringify(g1.matched), '["React"]', 'gap: skills the resume already has are matched');
+  eq(JSON.stringify(g1.missing), '["Kubernetes","Terraform","Docker"]', 'gap: skills the resume lacks are missing, longest-first');
+  const g2 = RAF.jd.gap('', 'React');
+  eq(JSON.stringify(g2), '{"matched":[],"missing":[]}', 'gap: empty JD text yields empty lists');
+  const g3 = RAF.jd.gap('kubernetes, KUBERNETES and k8s', 'Kubernetes');
+  eq(JSON.stringify(g3.matched), '["Kubernetes"]', 'gap: matching is case-insensitive and dedupes');
 
   console.log('--- parser (single-column txt) ---');
   const p1 = RAF.parse.resume(fs.readFileSync(FIX('resume.txt'), 'utf8'));

@@ -6,6 +6,10 @@
 <style>
   html, body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: #fff; }
   #state { padding: 12px; color: #555; }
+  #gap { margin: 12px; padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px; }
+  #gap b { display: block; margin-bottom: 6px; }
+  #gap .miss { color: #b3261e; }
+  #gap .have { color: #2e7d32; }
 </style>
 </head>
 <body>
@@ -13,6 +17,7 @@
 <!-- The renderer is shared with the overlay fallback; bare mode strips the overlay chrome. -->
 <script src="../shared/schema.js"></script>
 <script src="../shared/skills.js"></script>
+<script src="../shared/jd.js"></script>
 <script src="../content/panel.js"></script>
 <script src="review.js"></script>
 </body>

@@ -47,6 +47,7 @@ Notes:
 
 - **EEO / demographic fields (gender, race, …) are detected but blocked by default** — they show as *blocked* in the panel and are never filled. Enable *Fill EEO / demographic fields* in the popup only if you want them filled from your profile.
 - **Sensitive fields are hard-blocked and never learned** — passwords, OTP/2FA (`autocomplete="one-time-code"`, names/labels matching `otp`/`code`/`2fa`/`pin`), payment/card fields (`cc-number`, `cc-exp`, `cc-csc`, `card-number`, cvv, IBAN, …), national IDs (SSN, social security, Aadhaar, PAN, passport, national/tax id, ITIN/EIN), and CSS-hidden honeypots (`opacity:0`, `display:none`, offscreen positioning, `aria-hidden`, `tabindex="-1"` on otherwise-visible inputs, `honeypot`/`trap`/`anti-bot`/`do_not_fill` names). The blocklist runs **before matching and before the learn phase**: blocked fields are never proposed for filling and no learned answer is ever stored for them, even after a manual remap. Blocked fields log a console warning with the reason so the list can be tuned.
+- **Skill gap vs the job description** — the panel shows which skills the job description asks for that your resume does not list (and which it already covers). The job description is read from the page's `ld+json` `JobPosting` block (or the main article) in the ISOLATED world and pushed to the panel as plain text; the skill dictionary lives in the panel, so the diff never mixes page content with profile data. Zero network, zero storage.
 - **File uploads and drop zones** get your stored resume attached via `DataTransfer` in the page realm — the only part of the extension that can't run in jsdom, so it's proven separately in `test/spike-browser.html` (see Development).
 - **Learned mappings** — if the extension mis-guesses a field, pick the correct key from the panel's dropdown; that correction is stored per-host and wins on the next visit. Manage or clear them from the options page.
 
@@ -68,6 +69,7 @@ src/
   shared/
     schema.js            Field ontology (the canonical keys everything maps to, each with a format hint)
     format.js            Value normalizers (phone, date, location, compensation) — idempotent, schema-driven
+    jd.js                Job-description extraction (ld+json JobPosting / article) + skill-gap diff
     parse.js             Resume text -> profile (names, contact, education, experience)
     skills.js            Skill dictionary, resume skill extraction, and the add-a-skill widget
   content/
@@ -81,6 +83,7 @@ src/
 test/
   run.js                 jsdom suite (no framework): parser, detect, match, fill, panel, wiring, zero-network
   offline-runtime.js     Headless-Chromium check: blocks ALL external requests during import+fill flows
+  e2e-browser.js         Real-browser end-to-end: import -> panel -> fill -> verify, cross-origin iframe
   fixtures/              Mock ATS pages + sample resumes
   spike-browser.html     Real-Chrome check for the DataTransfer file-attach path
 ```
@@ -89,9 +92,10 @@ test/
 
 ```powershell
 npm install     # dev dependencies: jsdom, puppeteer-core
-npm test        # static suite (jsdom) + runtime zero-network check (headless Edge)
+npm test        # static suite (jsdom) + runtime zero-network check (headless Edge) + end-to-end check
 npm run test:static    # just the jsdom suite
 npm run test:offline   # just the headless-browser runtime check
+npm run test:e2e       # just the end-to-end browser check
 ```
 
 The suite covers the parser, detector, matcher (including the sensitive-field/honeypot blocklist), fillers, the skills adder, the panel, realm-split wiring, the message nonce, and asserts there are **no network primitives anywhere in `src/`** — fetch, XMLHttpRequest, sendBeacon, WebSocket, EventSource, dynamic `import()`, `new Worker(`, injected script/img tags, and any `http(s)://` literal. `test/offline-runtime.js` then loads the unpacked extension in a real headless browser, intercepts **every** request during both the import flow (options page + vendored parsers) and the fill flow (fixture form), and fails if anything non-`chrome-extension://`/`file://`/`data:` occurs. Note: Google Chrome refuses `--load-extension` since v137, so the runtime test defaults to **Edge**; set `RAF_TEST_BROWSER` to override. It skips gracefully when no browser is present. To check the file-attach path manually, load the unpacked extension and open `test/spike-browser.html`.

@@ -4,6 +4,7 @@
   "version": "1.1.0",
   "description": "Reads your resume, maps job application fields, and fills them after you review. Nothing leaves your browser.",
   "permissions": ["storage", "unlimitedStorage", "activeTab", "scripting", "webNavigation", "sidePanel"],
+  "host_permissions": ["http://localhost/*"],
   "optional_permissions": [
     "*://*.greenhouse.co/*", "*://*.lever.co/*", "*://*.ashbyhq.com/*", "*://*.workday.com/*",
     "*://*.myworkdayjobs.com/*", "*://*.smartrecruiters.com/*", "*://*.icims.com/*", "*://*.taleo.net/*",

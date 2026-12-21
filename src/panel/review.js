@@ -15,7 +15,33 @@
 
   const send = (msg) => chrome.runtime.sendMessage(msg).catch(() => null);
 
+  // P3: skill gap. The bridge pushes the job-description text (page content) as RA:JD; the skill
+  // dictionary lives here in the panel, so the diff never mixes JD text with profile data.
+  let jdText = '';
+  let resumeSkills = '';
+
+  function renderGap() {
+    if (!jdText || !NS.jd) return;
+    const g = NS.jd.gap(jdText, resumeSkills);
+    let el = document.getElementById('gap');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'gap';
+      document.body.appendChild(el);
+    }
+    const list = (xs) => (xs.length ? xs.join(', ') : 'none');
+    el.innerHTML = '<b>Skill gap vs this job description</b>'
+      + '<div class="miss">Missing from your resume: ' + list(g.missing) + '</div>'
+      + '<div class="have">Already covered: ' + list(g.matched) + '</div>';
+  }
+
   async function init() {
+    // P3: the resume's skills come from chrome.storage via the service worker (RA:STATE), so the
+    // gap section works even before any page proposals arrive.
+    const st = await send({ type: 'RA:STATE' });
+    resumeSkills = (st && st.state && st.state.profile && st.state.profile.skills) || '';
+    renderGap();
+
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
     if (!tab || !tab.id) { stateEl.textContent = 'No active tab.'; return; }
@@ -42,6 +68,11 @@
   }
 
   chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === 'RA:JD') {
+      // shortcut: several frames may push RA:JD; the first non-empty text wins
+      if (msg.text && !jdText) { jdText = msg.text; renderGap(); }
+      return;
+    }
     if (msg.type !== 'RA:PROPOSALS' || !Array.isArray(msg.proposals)) return;
     for (const p of msg.proposals) rows.set(p.field.fp, p);
     renderAll();

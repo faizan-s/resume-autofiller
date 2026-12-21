@@ -7,7 +7,7 @@
 // dt.files work there in Chromium); MAIN keeps fill.js ONLY for drop zones, whose page-realm drop
 // handlers read the dataTransfer property defined on the page-realm event. MAIN renders the overlay
 // panel as fallback UI and authenticates bridge messages with a per-session nonce.
-const BRIDGE = ['src/shared/schema.js', 'src/shared/format.js', 'src/content/detect.js', 'src/content/match.js',
+const BRIDGE = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/jd.js', 'src/content/detect.js', 'src/content/match.js',
   'src/content/fill.js', 'src/content/scan.js', 'src/content/bridge.js'];
 const MAIN_FILES = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/skills.js', 'src/content/detect.js',
   'src/content/fill.js', 'src/content/panel.js', 'src/content/main.js'];

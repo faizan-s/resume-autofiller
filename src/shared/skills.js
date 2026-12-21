@@ -119,6 +119,15 @@
     return out;
   }
 
+  // Dictionary phrase scan: canonical skills mentioned anywhere in text (word boundaries, longest
+  // first). jd.js uses this to list what a job description asks for.
+  function scan(text) {
+    const flat = String(text || '').replace(/\s+/g, ' ');
+    const out = [];
+    for (const p of LONG_FIRST) if (PHRASE.get(p).test(flat)) out.push(p);
+    return out;
+  }
+
   function parse(str) {
     const out = [];
     for (const raw of String(str || '').split(',')) {
@@ -229,6 +238,6 @@
     return { add, addMany, set, remove, tags: () => tags.slice(), input };
   }
 
-  NS.skills = { parse, join, SUGGESTIONS, mount, extract, canonical, keyOf, norm, titleCase };
+  NS.skills = { parse, join, SUGGESTIONS, mount, extract, scan, canonical, keyOf, norm, titleCase };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();

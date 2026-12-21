@@ -68,11 +68,24 @@
         if (e.value !== undefined) p.value = e.value;
       }
     }
+    pushJD();
   }
 
   const push = () => { chrome.runtime.sendMessage({
     type: 'RA:PROPOSALS', host: host(), proposals: proposals.map(serialize),
   }).catch(() => {}); };
+
+  // P3: the job description is page content, not profile data. Extract it here (ISOLATED) and push
+  // the plain text to the panel, which holds the skill dictionary and does the gap diff. Only push
+  // when the text changes, so SPA re-scans do not spam the panel.
+  let lastJD = '';
+  const pushJD = () => {
+    if (!NS.jd) return;
+    const text = NS.jd.extractText(document);
+    if (!text || text === lastJD) return;
+    lastJD = text;
+    chrome.runtime.sendMessage({ type: 'RA:JD', text }).catch(() => {});
+  };
 
   function startWatch() {
     if (watching || !NS.scan) return;

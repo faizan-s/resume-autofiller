@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Cross-origin iframe mock (fixture)</title>
+</head>
+<body>
+<h2>Cross-origin iframe messaging (fixture)</h2>
+<script>
+  // The expected child origin must match the E2E server's second origin (PORT_B in test/e2e-browser.js).
+  window.__accepted = [];
+  window.__impostorSeen = false;
+  window.addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'child-hello') return;
+    if (e.origin !== 'http://localhost:8124') { window.__impostorSeen = true; return; }
+    window.__accepted.push(e.origin);
+  });
+</script>
+<iframe id="real-child" src="http://localhost:8124/test/fixtures/iframe_child.html"></iframe>
+<iframe id="impostor" src="iframe_child.html"></iframe>
+</body>
+</html>

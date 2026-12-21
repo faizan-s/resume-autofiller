@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Visibility mock (fixture)</title>
+<style>
+  .hidden-wrap { display: none; }
+  .invisible { visibility: hidden; }
+  .zero { width: 0; height: 0; overflow: hidden; }
+  .trap { opacity: 0; }
+  .offscreen { position: absolute; left: -9999px; top: 0; }
+</style>
+</head>
+<body>
+<h2>Computed-visibility fixture</h2>
+<form>
+  <div class="field"><label for="v-name">Full Name</label><input id="v-name" name="v_name" /></div>
+  <div class="field hidden-wrap"><label for="v-hidden">Hidden Company</label><input id="v-hidden" name="v_hidden" /></div>
+  <div class="field invisible"><label for="v-invisible">Invisible City</label><input id="v-invisible" name="v_invisible" /></div>
+  <div class="field zero"><label for="v-zero">Zero Size</label><input id="v-zero" name="v_zero" /></div>
+  <div class="field trap"><label for="v-trap">Company</label><input id="v-trap" name="v_trap" /></div>
+  <div class="field offscreen"><label for="v-off">Offscreen Field</label><input id="v-off" name="v_off" /></div>
+</form>
+</body>
+</html>
