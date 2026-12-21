@@ -96,11 +96,34 @@
     return Math.max(0, Math.min(1, best));
   }
 
-  function valueFor(key, profile) {
+  // P1-2: per-card keys read from the repeatable arrays. A field inside card #i of a job/education
+  // section maps to experience[i] / education[i]; when there is no such entry (or the field is not in
+  // a repeated card) we fall back to the flat value, so single-card forms behave exactly as before.
+  const CARD_KEYS = {
+    currentTitle: { arr: 'experience', prop: 'title' },
+    currentCompany: { arr: 'experience', prop: 'company' },
+    school: { arr: 'education', prop: 'school' },
+    degree: { arr: 'education', prop: 'degree' },
+    major: { arr: 'education', prop: 'major' },
+    graduationYear: { arr: 'education', prop: 'graduationYear' },
+  };
+
+  function cardValueFor(key, profile, cardIndex) {
+    const spec = CARD_KEYS[key];
+    if (!spec || cardIndex == null || cardIndex < 0) return null;
+    const list = profile[spec.arr];
+    if (!Array.isArray(list) || !list[cardIndex]) return null;
+    const v = list[cardIndex][spec.prop];
+    return v == null ? null : String(v);
+  }
+
+  function valueFor(key, profile, cardIndex) {
     if (key === 'fullName') {
       const full = [profile.firstName, profile.middleName, profile.lastName].filter(Boolean).join(' ');
       return full || profile.fullName || '';
     }
+    const card = cardValueFor(key, profile, cardIndex);
+    if (card != null) return card;
     const v = profile[key];
     return v == null ? '' : String(v);
   }
@@ -137,12 +160,16 @@
       }
 
       const def = NS.schema.byKey[key];
-      const value = key ? valueFor(key, profile) : '';
+      const rawValue = key ? valueFor(key, profile, f.cardIndex) : '';
+      // Normalize the proposed value (phone/date/comp/...) so the field gets a shape ATS expects.
+      // Idempotent and a no-op when the key has no hint or the value does not match.
+      const value = key && NS.format ? NS.format.apply(rawValue, NS.format.hintFor(key)) : rawValue;
       const blocked = !!(def && def.blocked);
       const isFile = f.kind === 'file' || f.kind === 'dropzone';
 
       return {
         field: f, key, value, score, source, def, candidates: cands, blocked,
+        cardIndex: f.cardIndex,
         group: def ? def.group : 'Unmatched',
         status: !key ? 'unmatched'
           : blocked && !opts.eeoOptIn ? 'blocked'

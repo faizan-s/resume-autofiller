@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+  <body>
+    <!-- Two identical job cards: the ATS repeats the same labels, so each card needs its own value. -->
+    <div class="jobs">
+      <div class="job-card">
+        <label for="jt0">Job Title</label><input id="jt0" name="job_title_0" />
+        <label for="jc0">Company</label><input id="jc0" name="company_0" />
+      </div>
+      <div class="job-card">
+        <label for="jt1">Job Title</label><input id="jt1" name="job_title_1" />
+        <label for="jc1">Company</label><input id="jc1" name="company_1" />
+      </div>
+    </div>
+    <!-- A one-off field outside any repeated card: must keep the flat value, not a card value. -->
+    <div class="single">
+      <label for="emp">Current Employer</label><input id="emp" name="employer" autocomplete="organization" />
+    </div>
+  </body>
+</html>

@@ -114,47 +114,59 @@
     return 'needs-verify';   // drop-zone uploaders give nothing to read back; the reviewer confirms in the page
   }
 
-  function optionTarget(el, value) {
+  // Collect every rendered option (aria-controls box, the widget's own listbox, and body-level
+  // portals) and classify the typed value against them. Only an exact match or a single
+  // high-confidence containment match is safe to click; anything else must not be guessed.
+  function pickOption(el, value) {
     const d = el.ownerDocument;
     const want = norm(value);
-    const boxes = [];
+    if (!want) return { option: null, kind: 'none' };
+    const seen = new Set();
+    const opts = [];
+    const push = (o) => { if (o !== el && !seen.has(o)) { seen.add(o); opts.push(o); } };
     const ctl = el.getAttribute('aria-controls');
-    if (ctl) { const b = d.getElementById(ctl); if (b) boxes.push(b); }
+    if (ctl) { const b = d.getElementById(ctl); if (b) b.querySelectorAll('[role=option], [role=menuitem]').forEach(push); }
     const wrap = el.closest('[role=combobox]') || el.parentElement;
-    if (wrap) { const b = wrap.querySelector('[role=listbox], [role=menu], [role=list]'); if (b) boxes.push(b); }
-    boxes.push(d.body);
-    for (const b of boxes) {
-      for (const o of b.querySelectorAll('[role=option], [role=menuitem]')) {
-        const t = norm(o.textContent);
-        if (!t) continue;
-        if (t === want || (want.length > 2 && want.includes(t)) || (t.length > 2 && t.includes(want))) return o;
-      }
-    }
-    return null;
+    if (wrap) { const b = wrap.querySelector('[role=listbox], [role=menu], [role=list]'); if (b) b.querySelectorAll('[role=option], [role=menuitem]').forEach(push); }
+    d.body.querySelectorAll('[role=option], [role=menuitem]').forEach(push);
+    if (!opts.length) return { option: null, kind: 'none' };
+    const exact = opts.filter((o) => norm(o.textContent) === want
+      || norm(o.getAttribute('data-value') || o.getAttribute('value') || '') === want);
+    if (exact.length === 1) return { option: exact[0], kind: 'exact' };
+    if (exact.length > 1) return { option: null, kind: 'ambiguous' };
+    const contains = opts.filter((o) => {
+      const t = norm(o.textContent);
+      return (t.length > 2 && t.includes(want)) || (want.length > 2 && want.includes(t));
+    });
+    if (contains.length === 1) return { option: contains[0], kind: 'unique' };
+    if (contains.length > 1) return { option: null, kind: 'ambiguous' };
+    return { option: null, kind: 'nomatch' };
   }
-  const t2 = (o) => o.textContent;
 
   const landed = (el, value) => clean('value' in el ? el.value : el.textContent) === clean(String(value));
 
-  // focus -> type -> click the option the widget renders, if it renders one. When no matching option
-  // appears, the typed text itself is the evidence: 'filled' only if it landed in the widget.
+  // focus -> type -> click the option the widget renders, but only when exactly one option matches
+  // with confidence. After the click the selection is verified (visible text plus the widget's own
+  // selection state); when nothing matches, or several do, the typed text itself is the evidence.
   function applyCombobox(el, value, timeoutMs = 1200) {
     if (el.focus) el.focus();
     if ('value' in el) nativeSet(el, String(value));
     else el.textContent = String(value);
     fire(el, 'input');
     const w = view(el);
-    const hit = optionTarget(el, value);
-    if (hit) return Promise.resolve(clickOption(el, hit));
+    const typed = () => (landed(el, value) ? 'filled' : 'needs-manual');
+    const pick = pickOption(el, value);
+    if (pick.kind === 'exact' || pick.kind === 'unique') return Promise.resolve(finishClick(el, pick.option));
+    if (pick.kind === 'ambiguous' || pick.kind === 'nomatch') return Promise.resolve(typed());
+    // 'none': the widget may render its option list later (typeahead / portal) — wait for it
     return new Promise((resolve) => {
+      const finish = (status) => { clearTimeout(timer); mo.disconnect(); resolve(status); };
       const mo = new w.MutationObserver(() => {
-        const o = optionTarget(el, value);
-        if (o) { clearTimeout(timer); mo.disconnect(); resolve(clickOption(el, o)); }
+        const p = pickOption(el, value);
+        if (p.kind === 'exact' || p.kind === 'unique') finish(finishClick(el, p.option));
+        else if (p.kind === 'ambiguous' || p.kind === 'nomatch') finish(typed());
       });
-      const timer = setTimeout(() => {
-        mo.disconnect();
-        resolve(landed(el, value) ? 'filled' : 'needs-manual');
-      }, timeoutMs);
+      const timer = setTimeout(() => finish(typed()), timeoutMs);
       mo.observe(w.document.body, { childList: true, subtree: true, attributes: true });
     });
   }
@@ -162,7 +174,32 @@
   function clickOption(el, opt) {
     opt.dispatchEvent(new (view(el)).MouseEvent('click', { bubbles: true, cancelable: true }));
     fire(el, 'change');
-    return 'filled';
+  }
+
+  // The click only counts if the widget actually registered the pick: the option's value landed in
+  // the box AND the widget reports a selection (aria-selected / aria-activedescendant / hidden input).
+  function selectionLanded(el, opt) {
+    const optText = clean(opt.textContent);
+    const dv = clean(opt.getAttribute('data-value') || opt.getAttribute('value') || '');
+    if (!(landed(el, optText) || (dv && landed(el, dv)))) return false;
+    let stateOk = opt.getAttribute('aria-selected') === 'true';
+    if (!stateOk) {
+      const ad = el.getAttribute('aria-activedescendant');
+      if (ad && opt.id && ad === opt.id) stateOk = true;
+    }
+    if (!stateOk) {
+      const want = norm(dv || optText);
+      const scope = el.form || el.closest('form') || el.ownerDocument;
+      for (const h of scope.querySelectorAll('input[type=hidden]')) {
+        if (norm(h.value) === want) { stateOk = true; break; }
+      }
+    }
+    return stateOk;
+  }
+
+  function finishClick(el, opt) {
+    clickOption(el, opt);
+    return selectionLanded(el, opt) ? 'filled' : 'needs-manual';
   }
 
   const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -191,19 +228,21 @@
     }
   }
 
-  // One skill at a time: focus, type, click the option the widget renders. If no option ever appears,
-    // the widget is free-typing: press Enter and check the chip landed.
+  // One skill at a time: focus, type, click the option the widget renders. The picker's own box is
+  // cleared when it commits, so the chip landing — not the typed text — is the evidence. If no option
+  // ever appears, the widget is free-typing: press Enter and check the chip landed.
   function addSkillOne(el, skill, timeoutMs) {
     if (el.focus) el.focus();
     nativeSet(el, String(skill));
     fire(el, 'input');
     const w = view(el);
-    const hit = optionTarget(el, skill);
-    if (hit) { clickOption(el, hit); return Promise.resolve('filled'); }
+    const commit = (opt) => { clickOption(el, opt); return chipSeen(el, skill) ? 'filled' : 'needs-manual'; };
+    const pick = pickOption(el, skill);
+    if (pick.kind === 'exact' || pick.kind === 'unique') return Promise.resolve(commit(pick.option));
     return new Promise((resolve) => {
       const mo = new w.MutationObserver(() => {
-        const o = optionTarget(el, skill);
-        if (o) { clearTimeout(timer); mo.disconnect(); resolve(clickOption(el, o)); }
+        const p = pickOption(el, skill);
+        if (p.kind === 'exact' || p.kind === 'unique') { clearTimeout(timer); mo.disconnect(); resolve(commit(p.option)); }
       });
       const timer = setTimeout(() => {
         mo.disconnect();
@@ -275,6 +314,9 @@
 
   // Returns a status string, or a Promise of one for comboboxes.
   function fillField(field, value, ctx = {}) {
+    // The matcher already formatted the proposal; re-apply so a hand-edited value is normalized too.
+    // Idempotent, and skipped when there is no schema key to hint from.
+    if (ctx.key && NS.format) value = NS.format.apply(value, NS.format.hintFor(ctx.key));
     const bi = blockInfo(field);
     if (bi.hard) return 'blocked';
     if (bi.blocked && !ctx.eeoOptIn) return 'blocked';
@@ -305,7 +347,7 @@
 
   NS.fill = { fillField, applyText, applySelect, applyRadio, applyCheckbox, applyFile, applyDropzone,
     applyCombobox, applyContentEditable, applySkills, applySkillsSelect, addSkillOne, chipSeen, skillsOf,
-    nativeSet, nativeToggle, bytesOf, fire };
+    pickOption, nativeSet, nativeToggle, bytesOf, fire };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

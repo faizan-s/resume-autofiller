@@ -23,6 +23,7 @@ function fixture(name, host) {
 require(SRC('shared/schema.js'));
 require(SRC('shared/parse.js'));
 require(SRC('shared/skills.js'));
+require(SRC('shared/format.js'));
 require(SRC('content/detect.js'));
 require(SRC('content/match.js'));
 require(SRC('content/fill.js'));
@@ -48,6 +49,7 @@ async function main() {
   ok(files.length > 0, 'background declares injectable content files');
   ok(/src\/shared\/schema\.js/.test(bg), 'injection includes shared/schema.js (both realms need the field ontology)');
   ok(/src\/shared\/skills\.js/.test(bg), 'injection includes shared/skills.js (the fill of a skills field happens in the page realm)');
+  ok(/src\/shared\/format\.js/.test(bg), 'injection includes shared/format.js (value normalizers run in both realms)');
   for (const f of files)
     ok(fs.existsSync(path.join(__dirname, '..', f)), `injected file exists: ${f}`);
 
@@ -240,6 +242,22 @@ async function main() {
   stop();
 
 
+  console.log('--- format normalizers (idempotent, no-op on non-matching input) ---');
+  eq(RAF.format.apply('2016', 'date:YYYY'), '2016', 'a bare graduation year stays a year, never becomes 01/01/2016');
+  eq(RAF.format.apply('2016-05-01', 'date:YYYY'), '2016', 'a full date reduces to the year for date:YYYY');
+  eq(RAF.format.apply('2016-05', 'date:YYYY-MM'), '2016-05', 'YYYY-MM keeps year and month');
+  eq(RAF.format.apply('05/2016', 'date:MM/YYYY'), '05/2016', 'MM/YYYY is already in shape');
+  eq(RAF.format.apply('(415) 555-0123', 'phone:us'), '(415) 555-0123', 'a US phone is idempotent');
+  eq(RAF.format.apply('4155550123', 'phone:us'), '(415) 555-0123', 'a bare US number is formatted');
+  eq(RAF.format.apply('+91 98765 43210', 'phone:in91'), '+91 98765 43210', 'an Indian phone is idempotent');
+  eq(RAF.format.apply('919876543210', 'phone:in91'), '+91 98765 43210', 'a bare Indian number is formatted');
+  eq(RAF.format.apply('not a phone', 'phone:us'), 'not a phone', 'a non-phone value is left alone');
+  eq(RAF.format.apply('San Francisco', 'location'), 'San Francisco', 'location trims but never re-cases');
+  eq(RAF.format.apply('', 'date:YYYY'), '', 'empty stays empty');
+  eq(RAF.format.hintFor('graduationYear'), 'date:YYYY', 'graduationYear hint comes from the schema');
+  eq(RAF.format.hintFor('phone'), 'phone:us', 'phone hint comes from the schema');
+  eq(RAF.format.hintFor('firstName'), 'text', 'firstName hints text, a no-op format');
+
   console.log('--- matcher (Greenhouse, real profile) ---');
   const proposals = RAF.match.build(fields, p1, {}, 'greenhouse.example.com');
   const keyOf = (t) => { const p = proposals.find((x) => (x.field.label || '').toLowerCase().includes(t)); return p && p.key; };
@@ -281,6 +299,29 @@ async function main() {
 
   const sfp = RAF.match.build(sf, p1, {}, 'smartrecruiters.example.com');
   eq(sfp.find((p) => p.field.kind === 'dropzone').key, 'resumeFile', 'drop zone -> resumeFile');
+
+  console.log('--- P1-2 repeatable cards (experience[]/education[] per card) ---');
+  // The parser emits one entry per job/education line, so a repeated-card form can fill each card.
+  ok(Array.isArray(p1.experience) && p1.experience.length >= 2, 'parser emits an experience[] array');
+  eq(p1.experience[0].title, 'Senior Software Engineer', 'experience[0] is the most recent job');
+  eq(p1.experience[0].company, 'Acme Technologies, Inc.', 'experience[0] company');
+  ok(Array.isArray(p1.education) && p1.education.length >= 1, 'parser emits an education[] array');
+  eq(p1.education[0].school, 'University of California, Berkeley', 'education[0] school');
+  eq(p1.education[0].graduationYear, '2016', 'education[0] graduation year');
+
+  const rc = fixture('repeat_cards_mock.html');
+  const rcFields = RAF.detect.scan(rc.window.document);
+  const cardOf = (id) => rcFields.find((f) => f.id === id);
+  eq(cardOf('jt0').cardIndex, 0, 'first job card is card 0');
+  eq(cardOf('jt1').cardIndex, 1, 'second job card is card 1');
+  eq(cardOf('emp').cardIndex, -1, 'a one-off field is not in a repeated card');
+  const rcP = RAF.match.build(rcFields, p1, {}, 'repeat.example.com');
+  const rcVal = (id) => rcP.find((p) => p.field.id === id).value;
+  eq(rcVal('jt0'), 'Senior Software Engineer', 'card 0 title comes from experience[0]');
+  eq(rcVal('jc0'), 'Acme Technologies, Inc.', 'card 0 company comes from experience[0]');
+  eq(rcVal('jt1'), 'Software Engineer', 'card 1 title comes from experience[1]');
+  eq(rcVal('jc1'), 'Globex LLC', 'card 1 company comes from experience[1]');
+  eq(rcVal('emp'), 'Acme Technologies, Inc.', 'a one-off field keeps the flat currentCompany value');
 
   console.log('--- matcher: guards and learned overrides ---');
   const genderRow = RAF.match.build([{ fp: 'x', kind: 'select', label: 'Gender', name: '', id: '',
@@ -353,6 +394,37 @@ async function main() {
   const comboInput = d.querySelector('[name=work_location]');
   eq(comboStatus, 'filled', 'combobox typed value lands');
   eq(comboInput.value || comboInput.textContent, 'Austin', 'combobox shows the typed value (no fake option click)');
+
+  console.log('--- verified combobox option selection (portal options, hidden input + aria-selected) ---');
+  const cb = fixture('combobox_portal_mock.html');
+  const cbd = cb.window.document;
+  const cbFields = RAF.detect.scan(cbd);
+  const cbCountry = cbFields.find((f) => f.id === 'cb-country');
+  const cbCity = cbFields.find((f) => f.id === 'cb-city');
+  eq(cbCountry && cbCountry.kind, 'combobox', 'the portal combobox is detected');
+
+  // exact match: the option is clicked and the selection is verified by the hidden input + aria-selected
+  let cbStatus = await RAF.fill.applyCombobox(cbCountry.el, 'India', 400);
+  eq(cbStatus, 'filled', 'an exact option is clicked and the selection is verified, not assumed');
+  eq(cbd.getElementById('cb-country-val').value, 'India', 'the committed value lands in the hidden input');
+  eq(cbd.getElementById('cb-country').value, 'India', 'the visible input shows the committed value');
+
+  // ambiguous: two options contain the typed word, so nothing is clicked and the typed value stands
+  cbd.getElementById('cb-country-val').value = '';
+  cbStatus = await RAF.fill.applyCombobox(cbCountry.el, 'United', 400);
+  eq(cbStatus, 'filled', 'ambiguous options are not guessed; the typed value lands');
+  eq(cbd.getElementById('cb-country-val').value, '', 'no option was clicked, so the hidden input stays empty');
+
+  // unique containment: one option contains the typed prefix, so it is clicked and verified
+  cbStatus = await RAF.fill.applyCombobox(cbCity.el, 'San Fran', 400);
+  eq(cbStatus, 'filled', 'a unique containment match is clicked and the selection is verified');
+  eq(cbd.getElementById('cb-city-val').value, 'San Francisco', 'the containment match committed its value');
+
+  // zero match: no option matches, so nothing is clicked and the typed value stands
+  cbd.getElementById('cb-city-val').value = '';
+  cbStatus = await RAF.fill.applyCombobox(cbCity.el, 'Nowhere', 400);
+  eq(cbStatus, 'filled', 'no matching option leaves the typed value in place');
+  eq(cbd.getElementById('cb-city-val').value, '', 'nothing was clicked, so the hidden input stays empty');
 
   console.log('--- skills adder (every skill from the resume, as single canonical skills) ---');
   eq(RAF.skills.parse(p1.skills).join(', '), 'Go, Python, TypeScript, PostgreSQL, Kubernetes, gRPC, GitHub',

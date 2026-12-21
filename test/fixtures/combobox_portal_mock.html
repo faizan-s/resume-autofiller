@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Combobox portal mock (fixture)</title></head>
+<body>
+  <h2>Combobox with a body-level portal option list (fixture)</h2>
+  <form id="cb-form">
+    <div class="field">
+      <label for="cb-country">Country</label>
+      <div role="combobox" aria-expanded="false" class="picker">
+        <input role="combobox" id="cb-country" name="cb_country" aria-label="Country"
+               aria-controls="cb-portal" placeholder="Type a country" />
+      </div>
+      <input type="hidden" id="cb-country-val" name="cb_country_val" value="" />
+    </div>
+    <div class="field">
+      <label for="cb-city">City</label>
+      <div role="combobox" aria-expanded="false" class="picker">
+        <input role="combobox" id="cb-city" name="cb_city" aria-label="City"
+               aria-controls="cb-portal" placeholder="Type a city" />
+      </div>
+      <input type="hidden" id="cb-city-val" name="cb_city_val" value="" />
+    </div>
+  </form>
+  <div id="cb-portal"></div>
+  <script>
+    // Options render asynchronously into a body-level portal, the shape real ATS widgets use. The
+    // click commits the value to the visible input, a hidden input, and aria-selected, so the fill
+    // can verify the selection actually landed instead of trusting the click.
+    const COUNTRIES = ['India', 'China', 'Japan', 'United States', 'United Kingdom'];
+    const CITIES = ['San Francisco', 'Santa Clara', 'Seattle'];
+    const portal = document.getElementById('cb-portal');
+    function wire(inputId, hiddenId, options) {
+      const input = document.getElementById(inputId);
+      const hidden = document.getElementById(hiddenId);
+      input.addEventListener('input', () => {
+        portal.textContent = '';
+        const q = input.value.trim().toLowerCase();
+        if (!q) return;
+        setTimeout(() => {
+          options.filter((o) => o.toLowerCase().includes(q)).forEach((o) => {
+            const li = document.createElement('li');
+            li.setAttribute('role', 'option');
+            li.textContent = o;
+            li.addEventListener('click', () => {
+              input.value = o;
+              hidden.value = o;
+              li.setAttribute('aria-selected', 'true');
+              input.setAttribute('aria-expanded', 'true');
+            });
+            portal.appendChild(li);
+          });
+        }, 30);
+      });
+    }
+    wire('cb-country', 'cb-country-val', COUNTRIES);
+    wire('cb-city', 'cb-city-val', CITIES);
+    window.__portal = () => Array.from(portal.querySelectorAll('[role=option]')).map((o) => o.textContent);
+  </script>
+</body>
+</html>

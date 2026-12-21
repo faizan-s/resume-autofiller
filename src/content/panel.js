@@ -131,6 +131,7 @@
         html.push(
           `<div class="row" data-fp="${p.field.fp}" data-status="${p.status}">`
           + '<div class="lab">' + esc(p.field.label) + (p.field.required ? ' *' : '')
+          + (p.cardIndex >= 0 ? `<span class="badge">card ${p.cardIndex + 1}</span>` : '')
           + '<div class="badge">' + p.confidence + ' · ' + p.field.kind + '</div></div>'
           + cell
           + '<select class="map" data-k="key">' + opts.join('') + '</select>'

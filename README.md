@@ -8,7 +8,7 @@ A Chrome/Edge extension (Manifest V3) that fills job application forms from your
 
 1. **Import** — the options page parses a PDF, DOCX, or text/Markdown resume into a structured profile (name, contact info, education, experience, links, address, skills). You can hand-edit any field before saving.
 2. **Scan** — on an application page the extension detects form fields: labels, `label[for]`, wrapped labels, `aria-label`/`aria-labelledby`, fieldset legends, autocomplete attributes, and hidden inputs (which are skipped).
-3. **Match** — each detected field is mapped to a key in the field ontology (`src/shared/schema.js`: `firstName`, `email`, `resumeFile`, `workAuthorization`, …) using fuzzy label matching, with per-host learned overrides that win over the ontology once you correct a mistake.
+3. **Match** — each detected field is mapped to a key in the field ontology (`src/shared/schema.js`: `firstName`, `email`, `resumeFile`, `workAuthorization`, …) using fuzzy label matching, with per-host learned overrides that win over the ontology once you correct a mistake. Each schema key carries a `format` hint, so the proposed value is normalized to the shape the field expects (phone → `(415) 555-0123`, graduation year → `2016`, salary → a plain annual number); the normalizers are idempotent, so a value already in the right shape is never mangled.
 4. **Review, then Fill** — the **side panel** lists every proposal with its value and status. Press **Fill** and it writes each value using native input setters (so React's change tracking fires), then verifies what landed. Unfilled/unmatched fields report `needs-manual` instead of faking success.
 
 ## Architecture (v1.1)
@@ -52,7 +52,7 @@ Notes:
 
 ## Supported field types
 
-Text inputs, textareas, selects, radio groups (collapsed to one proposal via their legend), checkboxes, file inputs, drag-and-drop upload zones (no `input[type=file]` required), and comboboxes (filled by typing, no fake option clicks). Detection pierces open shadow roots and handles the table-cell layouts some ATS render.
+Text inputs, textareas, selects, radio groups (collapsed to one proposal via their legend), checkboxes, file inputs, drag-and-drop upload zones (no `input[type=file]` required), and comboboxes (type the value, then click the single matching option and verify it landed — an ambiguous or absent match leaves the typed value). Detection pierces open shadow roots and handles the table-cell layouts some ATS render.
 
 ## Project structure
 
@@ -66,7 +66,8 @@ src/
   panel/
     review.html/js       Side panel (primary review UI): extension page, talks to the bridge
   shared/
-    schema.js            Field ontology (the canonical keys everything maps to)
+    schema.js            Field ontology (the canonical keys everything maps to, each with a format hint)
+    format.js            Value normalizers (phone, date, location, compensation) — idempotent, schema-driven
     parse.js             Resume text -> profile (names, contact, education, experience)
     skills.js            Skill dictionary, resume skill extraction, and the add-a-skill widget
   content/

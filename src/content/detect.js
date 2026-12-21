@@ -111,6 +111,27 @@
     return '';
   }
 
+  // P1-2: which repeatable card does this field belong to? ATS forms render N identical job/education
+  // cards as N same-tag, same-class siblings; the field's card is the nearest such ancestor. Returns
+  // the sibling's 0-based index, or -1 when the field sits in a one-off container (the common case).
+  // Conservative on two counts: siblings must share tag AND class (decorative repeated rows and
+  // unrelated same-tag divs never qualify), and at least two siblings must themselves hold a field.
+  function cardIndexOf(el) {
+    let n = el.parentElement;
+    for (let depth = 0; n && depth < 8; depth++, n = n.parentElement) {
+      const parent = n.parentElement;
+      if (!parent) return -1;
+      const cls = n.getAttribute('class') || '';
+      const sibs = Array.from(parent.children)
+        .filter((c) => c.tagName === n.tagName && (c.getAttribute('class') || '') === cls);
+      if (sibs.length < 2) continue;
+      const withField = sibs.filter((s) => s.querySelector('input, select, textarea, [contenteditable=true]'));
+      if (withField.length < 2) continue;
+      return sibs.indexOf(n);
+    }
+    return -1;
+  }
+
   function listboxFor(el) {
     const ctl = el.getAttribute('aria-controls');
     const doc = el.ownerDocument;
@@ -197,6 +218,7 @@
       required: !!(el.required || el.getAttribute('aria-required') === 'true'),
       value: current(el, kind),
       maxLength: el.maxLength > 0 ? el.maxLength : 0,
+      cardIndex: cardIndexOf(el),
       fp: hash([kind, norm(name), norm(id), norm(label)].join('|')),
     };
   }
@@ -229,7 +251,7 @@
     return out;
   }
 
-  NS.detect = { scan, visible, styleHidden, hash, labelOf, describe, norm, clean };
+  NS.detect = { scan, visible, styleHidden, hash, labelOf, describe, norm, clean, cardIndexOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

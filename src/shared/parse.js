@@ -125,31 +125,36 @@
     const out = {};
     const edu = block(raw, marks, /educat|academic|qualification/);
     const source = edu.length ? edu : raw;
+    const entries = [];
     for (const line of source) {
       const segs = line.split(/\s*[,|]\s*/).map(squash).filter(Boolean);
       if (!segs.length) continue;
-      if (!out.school) {
-        const i = segs.findIndex((s) => /(university|college|institute|academy|school)/i.test(s));
-        if (i >= 0) {
-          const parts = [segs[i]];
-          for (const s of segs.slice(i + 1)) {
-            if (/^\d{4}$/.test(s) || /(gpa|degree|major|cum laude)/i.test(s)) break;
-            if (/^[A-Z]/.test(s)) parts.push(s);
-          }
-          out.school = parts.join(', ');
+      const entry = {};
+      const i = segs.findIndex((s) => /(university|college|institute|academy|school)/i.test(s));
+      if (i >= 0) {
+        const parts = [segs[i]];
+        for (const s of segs.slice(i + 1)) {
+          if (/^\d{4}$/.test(s) || /(gpa|degree|major|cum laude)/i.test(s)) break;
+          if (/^[A-Z]/.test(s)) parts.push(s);
         }
+        entry.school = parts.join(', ');
       }
       const deg = segs.find((s) => DEGREE_RE.test(s));
-      if (!out.degree && deg) {
-        out.degree = deg;
+      if (deg) {
+        entry.degree = deg;
         const major = deg.match(/\bin\s+([A-Za-z][A-Za-z&' -]{2,40})/i);
-        if (major) out.major = squash(major[1]).replace(/[,\s]+$/, '');
+        if (major) entry.major = squash(major[1]).replace(/[,\s]+$/, '');
       }
-      if (!out.graduationYear) {
-        const year = segs[segs.length - 1].match(/\b(19|20)\d{2}\b/);
-        if (year) out.graduationYear = year[0];
-      }
+      const year = segs[segs.length - 1].match(/\b(19|20)\d{2}\b/);
+      if (year) entry.graduationYear = year[0];
+      if (entry.school || entry.degree) entries.push(entry);
     }
+    out.education = entries;
+    const pick = (k) => { for (const e of entries) if (e[k]) return e[k]; return ''; };
+    const school = pick('school'); if (school) out.school = school;
+    const degree = pick('degree'); if (degree) out.degree = degree;
+    const major = pick('major'); if (major) out.major = major;
+    const gradYear = pick('graduationYear'); if (gradYear) out.graduationYear = gradYear;
     if (out.degree) {
       const d = out.degree;
       out.highestEducation = /ph\.?d|doctor/i.test(d) ? 'Doctorate'
@@ -163,21 +168,41 @@
   function experience(body, marks, raw) {
     const out = {};
     const exp = block(body, marks, /experience|employment|work history/);
-    let title = '';
-    let company = '';
-    for (const line of exp.slice(0, 12)) {
-      const parts = line.split(/\s+[—–]\s+|\s+\|\s+|\s+at\s+/i).map(squash).filter(Boolean);
-      if (parts.length >= 2) {
-        const t = parts.find((p) => TITLE_RE.test(p));
-        const c = parts.find((p) => p !== t && COMPANY_RE.test(p)) || parts.find((p) => p !== t);
-        if (t && c) { title = t; company = c; break; }
-      }
-      if (!title && TITLE_RE.test(line) && line.length < 70) title = line;
-      if (!company && COMPANY_RE.test(line) && line.length < 70) company = line;
-      if (title && company) break;
+    // Collect every (title, company) pair, not just the first: ATS forms repeat identical labels
+    // across multiple job cards, and each card needs its own entry (experience[i]).
+    const jobs = [];
+    const pairFrom = (line) => {
+      // Strong separators first (em/en dash, pipe, " at "); comma is a weaker fallback because
+      // company names often contain commas ("Acme Technologies, Inc.").
+      let parts = line.split(/\s+[—–]\s+|\s+\|\s+|\s+at\s+/i).map(squash).filter(Boolean);
+      const strong = parts.length >= 2;
+      if (!strong) parts = line.split(/,\s*/).map(squash).filter(Boolean);
+      if (parts.length < 2) return null;
+      const t = parts.find((p) => TITLE_RE.test(p));
+      if (!t) return null;
+      let c = parts.find((p) => p !== t && COMPANY_RE.test(p));
+      // A strong separator makes the second part trustworthy; a comma split must look like a company.
+      if (!c && strong) c = parts.find((p) => p !== t);
+      if (!c) return null;
+      return { title: t.replace(/\s*[|,].*$/, ''), company: c.replace(/\s*\|.*$/, '') };
+    };
+    for (const line of exp.slice(0, 20)) {
+      const job = pairFrom(line);
+      if (job) jobs.push(job);
     }
-    if (title) out.currentTitle = title.replace(/\s*[|,].*$/, '');
-    if (company) out.currentCompany = company.replace(/\s*\|.*$/, '');
+    if (!jobs.length) {
+      // heading-less fallback: a bare title line and a bare company line
+      let title = '', company = '';
+      for (const line of exp.slice(0, 12)) {
+        if (!title && TITLE_RE.test(line) && line.length < 70) title = line;
+        if (!company && COMPANY_RE.test(line) && line.length < 70) company = line;
+        if (title && company) break;
+      }
+      if (title || company) jobs.push({ title, company });
+    }
+    out.experience = jobs;
+    if (jobs[0] && jobs[0].title) out.currentTitle = jobs[0].title;
+    if (jobs[0] && jobs[0].company) out.currentCompany = jobs[0].company;
     const worked = yearsWorked(block(raw, marks, /experience|employment|work history/));
     if (worked > 0) out.totalYearsExperience = String(worked);
     // shortcut: min-year span is the fallback for heading-less resumes, which have no ranges to union.

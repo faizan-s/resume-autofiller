@@ -70,7 +70,7 @@ combo.addEventListener('input', (e) => {
       li.setAttribute('role', 'option');
       li.setAttribute('data-value', c);
       li.textContent = c;
-      li.addEventListener('click', () => { combo.value = c; window.__comboClicked = c; });
+      li.addEventListener('click', () => { combo.value = c; window.__comboClicked = c; li.setAttribute('aria-selected', 'true'); });
       list.appendChild(li);
     }
     combo.setAttribute('aria-expanded', 'true');
