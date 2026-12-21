@@ -1,11 +1,16 @@
 // MV3 service worker: message router, storage, and injection into the frames we can legally reach.
 // No host permissions are requested up front; cross-origin ATS iframes use optional permissions.
-// Two realms per frame: the isolated-world bridge owns chrome.*, the MAIN-world modules are pure DOM.
-// MAIN world is what makes DataTransfer file attach and React's value tracker work in the page realm.
-const BRIDGE = ['src/content/bridge.js'];
+// P0-1 architecture: the ISOLATED-world bridge owns state, scan, match, SPA watching and all
+// chrome.* messaging. The MAIN world is a minimal executor: it fills approved (fp, value) pairs
+// and renders the overlay panel ONLY as a fallback when chrome.sidePanel is unavailable.
+// P0-2: value application moved to ISOLATED too (native prototype setters and input.files =
+// dt.files work there in Chromium); MAIN keeps fill.js ONLY for drop zones, whose page-realm drop
+// handlers read the dataTransfer property defined on the page-realm event. MAIN renders the overlay
+// panel as fallback UI and authenticates bridge messages with a per-session nonce.
+const BRIDGE = ['src/shared/schema.js', 'src/content/detect.js', 'src/content/match.js',
+  'src/content/fill.js', 'src/content/scan.js', 'src/content/bridge.js'];
 const MAIN_FILES = ['src/shared/schema.js', 'src/shared/skills.js', 'src/content/detect.js',
-  'src/content/match.js', 'src/content/fill.js', 'src/content/panel.js', 'src/content/scan.js',
-  'src/content/main.js'];
+  'src/content/fill.js', 'src/content/panel.js', 'src/content/main.js'];
 
 async function readState() {
   const s = await chrome.storage.local.get(['profile', 'resumeFile', 'learned', 'eeoOptIn']);
@@ -38,13 +43,21 @@ async function inject(tabId) {
   return blocked;
 }
 
-async function openPanel(tabId, url) {
+// Inject + prime state into every reachable frame, WITHOUT opening any panel. Used before the
+// side panel opens so the bridge is ready when the panel page says hello.
+async function prepare(tabId, url) {
   const state = await readState();
   state.host = hostOf(url);
   const blocked = await inject(tabId);
   const res = await chrome.tabs.sendMessage(tabId, { type: 'RA:STATE', state: { ...state, blocked } });
-  await chrome.tabs.sendMessage(tabId, { type: 'RA:OPEN' });
   return { state, blocked, ok: res && res.ok };
+}
+
+// Overlay fallback path only (no chrome.sidePanel, e.g. Firefox sidebarAction builds).
+async function openOverlay(tabId, url) {
+  const out = await prepare(tabId, url);
+  await chrome.tabs.sendMessage(tabId, { type: 'RA:OPEN' });
+  return out;
 }
 
 async function setBadge(tabId, text) {
@@ -52,13 +65,31 @@ async function setBadge(tabId, text) {
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#2e7d32' });
 }
 
+// Runs only when no popup is configured; it is a user gesture, so sidePanel.open() may ride it.
 chrome.action.onClicked.addListener(async (tab) => {
   if (!tab.id) return;
   const scheme = (tab.url || '').split(':')[0];
   if (scheme !== 'http' && scheme !== 'https') return;   // chrome://, file://, view-source: cannot be scripted
-  const out = await openPanel(tab.id, tab.url);
-  setBadge(tab.id, out.blocked.length ? '!' : '✓');
+  if (chrome.sidePanel) {
+    await chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  } else {
+    const out = await openOverlay(tab.id, tab.url);
+    setBadge(tab.id, out.blocked.length ? '!' : '✓');
+  }
 });
+
+// The side panel page is an extension page, so its messages land here, not in the content script.
+// Route them to the tab's bridge, injecting (and priming state) first if the panel opened cold.
+async function toContent(tabId, msg) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, msg);
+  } catch (e) {
+    await inject(tabId);
+    const state = await readState();
+    await chrome.tabs.sendMessage(tabId, { type: 'RA:STATE', state });
+    return await chrome.tabs.sendMessage(tabId, msg);
+  }
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
@@ -72,10 +103,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
     } else if (msg.type === 'RA:STATE') {
       sendResponse({ state: await readState() });
+    } else if (msg.type === 'RA:PREP') {
+      sendResponse(await prepare(msg.tabId, msg.url || ''));
     } else if (msg.type === 'RA:OPEN') {
-      sendResponse(await openPanel(msg.tabId, msg.url || (sender.tab && sender.tab.url) || ''));
+      sendResponse(await openOverlay(msg.tabId, msg.url || (sender.tab && sender.tab.url) || ''));
     } else if (msg.type === 'RA:CLOSE') {
       sendResponse(await chrome.tabs.sendMessage(msg.tabId, { type: 'RA:CLOSE' }));
+    } else if (msg.type === 'RA:PANEL_HELLO' || msg.type === 'RA:EDIT' || msg.type === 'RA:FILL') {
+      sendResponse(await toContent(msg.tabId, msg));
     } else {
       sendResponse({ ok: false });
     }

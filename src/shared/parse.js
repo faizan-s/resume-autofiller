@@ -220,8 +220,20 @@
 
   async function pdfToText(buf) {
     if (!globalThis.pdfjsLib) throw new Error('pdf.js failed to load');
+    // P0-4 offline audit: pdf.js can reach out for workers, fonts, cMaps and standard-font data.
+    // Everything is pinned to bundled extension-local assets: no CDN workerSrc, no eval in the
+    // interpreter, no @font-face built from embedded fonts. CMap/standard-font lookups resolve to
+    // chrome-extension:// URLs, so even a miss stays inside the extension (zero-network holds).
+    // shortcut: cmaps/ and standard_fonts/ are not vendored yet — CJK-encoded PDFs may fail to
+    // extract text; vendor pdfjs's cmaps + standard_fonts folders into src/lib/ if that matters.
     pdfjsLib.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('src/lib/pdf.worker.min.js');
-    const doc = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
+    const doc = await pdfjsLib.getDocument({
+      data: buf,
+      isEvalSupported: false,
+      disableFontFace: true,
+      cMapUrl: chrome.runtime.getURL('src/lib/cmaps/'),
+      standardFontDataUrl: chrome.runtime.getURL('src/lib/standard_fonts/'),
+    }).promise;
     const out = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);

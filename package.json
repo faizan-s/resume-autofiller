@@ -4,10 +4,12 @@
   "private": true,
   "type": "commonjs",
   "scripts": {
-    "test": "node test/run.js"
+    "test": "node test/run.js && node test/offline-runtime.js",
+    "test:static": "node test/run.js",
+    "test:offline": "node test/offline-runtime.js"
   },
   "devDependencies": {
-    "jsdom": "^31.0.1"
+    "jsdom": "^31.0.1",
+    "puppeteer-core": "^26.3.0"
   }
 }
-

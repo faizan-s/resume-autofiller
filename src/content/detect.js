@@ -36,6 +36,22 @@
     return true;
   }
 
+  // P0-3: hidden-style honeypot detection beyond display/visibility — opacity 0 and offscreen
+  // positioning (left:-9999px & friends) are the classic hidden-trap shapes. Returns the reason
+  // so the matcher can log which rule fired; '' means the field looks visible.
+  function styleHidden(el) {
+    const w = view(el);
+    if (!w || typeof w.getComputedStyle !== 'function') return '';
+    let n = el;
+    for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+      const s = w.getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return 'display';
+      if (s.opacity === '0') return 'opacity';
+      if ([s.left, s.top, s.right, s.bottom].some((v) => /^-\d{4,}px$/.test(v || ''))) return 'offscreen';
+    }
+    return '';
+  }
+
   function labelOf(el) {
     const by = el.getAttribute('aria-labelledby');
     if (by) {
@@ -169,6 +185,9 @@
     return {
       el, kind, type: (el.type || 'text').toLowerCase(), id, name,
       ac: el.getAttribute('autocomplete') || '',
+      ariaHidden: el.getAttribute('aria-hidden') === 'true',
+      tabindex: el.getAttribute('tabindex') || '',
+      styleHidden: styleHidden(el),
       label: label || humanize(name || id),
       legend: legendOf(el),
       near: nearOf(el),
@@ -210,7 +229,7 @@
     return out;
   }
 
-  NS.detect = { scan, visible, hash, labelOf, describe, norm, clean };
+  NS.detect = { scan, visible, styleHidden, hash, labelOf, describe, norm, clean };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

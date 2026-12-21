@@ -64,6 +64,13 @@
     <label for="dob">Date of birth</label><input id="dob" name="dob" type="date" />
   </fieldset>
 
+  <!-- P0-3 sensitive + honeypot fields: must be hard-blocked, never filled, never learned -->
+  <div class="field"><label for="otp">Verification Code</label><input id="otp" name="otp" autocomplete="one-time-code" /></div>
+  <div class="field"><label for="cc">Credit Card Number</label><input id="cc" name="card_number" autocomplete="cc-number" /></div>
+  <div class="field"><label for="ssn">SSN</label><input id="ssn" name="ssn" /></div>
+  <input type="text" id="hn" name="do_not_fill" aria-hidden="true" tabindex="-1" />
+  <div class="field" style="opacity:0"><label for="trap">Company</label><input id="trap" name="company" /></div>
+
   <button type="submit">Submit application</button>
 </form>
 

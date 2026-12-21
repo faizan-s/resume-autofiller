@@ -266,14 +266,18 @@
   }
 
   // blocked lives in the schema, not in the field descriptor: ask the matcher what this field maps to.
-  function isBlocked(field) {
+  // A hard block (P0-3 blocklist) refuses the fill even with the EEO opt-in; a soft block
+  // (EEO/demographic) only refuses while the opt-in is off.
+  function blockInfo(field) {
     const p = (NS.match && NS.schema) ? NS.match.build([field], {}, {}, '')[0] : null;
-    return !!(field.blocked || (p && p.blocked));
+    return { blocked: !!(field.blocked || (p && p.blocked)), hard: !!(p && p.hardBlocked) };
   }
 
   // Returns a status string, or a Promise of one for comboboxes.
   function fillField(field, value, ctx = {}) {
-    if (isBlocked(field) && !ctx.eeoOptIn) return 'blocked';
+    const bi = blockInfo(field);
+    if (bi.hard) return 'blocked';
+    if (bi.blocked && !ctx.eeoOptIn) return 'blocked';
     if (field.kind === 'file' || field.kind === 'dropzone') {
       if (!ctx.file) return 'needs-manual';   // no resume loaded, nothing to attach
       return field.kind === 'file' ? applyFile(field.el, ctx.file) : applyDropzone(field.el, ctx.file);

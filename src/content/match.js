@@ -27,6 +27,40 @@
     return AC[token] || '';
   }
 
+  // P0-3: hard-coded sensitive-field blocklist, evaluated BEFORE the ontology and BEFORE any
+  // learned remap is applied or stored. Hard-blocked fields are never presented for filling, even
+  // with the EEO opt-in (that is the separate, softer schema-level block in shared/schema.js).
+  // Each entry: reason + test on the field descriptor from detect.describe.
+  const SENSITIVE = [
+    { reason: 'password', test: (f) => f.type === 'password' },
+    { reason: 'honeypot-name', test: (f) => /\b(honeypot|trap|anti.?bot|do.?not.?fill)\b/.test(norm(`${f.name} ${f.id}`)) },
+    { reason: 'honeypot-hidden', test: (f) => !!(f.styleHidden || f.ariaHidden || f.tabindex === '-1') },
+    { reason: 'otp', test: (f) => /one-time-code|otp|one-time|2fa|two-factor|passcode|pin code|verification code|security code|auth(?:entication)? code|confirm(?:ation)? code/.test(
+      `${f.ac} ${norm(f.name)} ${norm(f.id)} ${norm(f.label)} ${norm(f.placeholder)}`) },
+    { reason: 'payment', test: (f) => {
+      const ac = (f.ac || '').toLowerCase();
+      if (/(^|\s)cc-(number|exp|csc|extra|oname)(\s|$)|card-(number|expiry|cvc|code)|cc-add/.test(ac)) return true;
+      return /card number|credit card|debit card|card expiry|expiration date|cvv|cvc|card code|iban|routing number|sort code|bank account/.test(
+        `${norm(f.label)} ${norm(f.name)} ${norm(f.id)} ${norm(f.placeholder)}`);
+    } },
+    { reason: 'national-id', test: (f) => /\b(ssn|social security|aadhaar|aadhar|(?:^|\s)pan(?:\s|$)|passport|national (?:id|identity)|tax id|itin|ein)\b/.test(
+      `${norm(f.label)} ${norm(f.name)} ${norm(f.id)} ${norm(f.placeholder)}`) },
+  ];
+
+  function sensitiveReason(f) {
+    const hit = SENSITIVE.find((s) => s.test(f));
+    return hit ? hit.reason : '';
+  }
+
+  // Warn once per field so the list can be tuned without flooding the console on every SPA re-scan.
+  const warned = new Set();
+  function warnBlocked(f, reason) {
+    const key = `${f.fp}:${reason}`;
+    if (warned.has(key)) return;
+    warned.add(key);
+    console.warn(`Resume Autofill: blocking "${f.label || f.name || f.id}" (${reason}) — never filled, never learned.`);
+  }
+
   function scoreField(f, def) {
     if (def.kind === 'file') { if (f.kind !== 'file' && f.kind !== 'dropzone') return 0; }
     else if (f.kind === 'file' || f.kind === 'dropzone') return 0;
@@ -77,6 +111,17 @@
     const threshold = opts.threshold || 0.45;
 
     return fields.map((f) => {
+      // P0-3: the blocklist runs before the learned override, so a remap can never un-block a
+      // sensitive field, and hard-blocked fields are never presented for filling at all.
+      const sens = sensitiveReason(f);
+      if (sens) {
+        warnBlocked(f, sens);
+        return {
+          field: f, key: '', value: '', score: 0, source: 'blocked', def: null,
+          candidates: [], blocked: true, hardBlocked: true, blockedReason: sens,
+          group: 'Blocked', status: 'blocked', confidence: 'none', prefilled: !!f.value,
+        };
+      }
       const savedKey = saved[f.fp];
       const cands = [];
       let key = '', score = 0, source = 'guess';
@@ -110,6 +155,6 @@
     });
   }
 
-  NS.match = { build, valueFor, scoreField, AC, norm };
+  NS.match = { build, valueFor, scoreField, sensitiveReason, SENSITIVE, AC, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();

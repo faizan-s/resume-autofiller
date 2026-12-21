@@ -36,13 +36,18 @@ async function main() {
   console.log('--- manifest ---');
   const mf = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
   eq(mf.manifest_version, 3, 'manifest is MV3');
-  for (const r of [mf.background.service_worker, mf.action.default_popup, mf.options_ui.page])
+  ok(mf.permissions.includes('sidePanel'), 'sidePanel permission declared (review UI is extension-owned)');
+  for (const r of [mf.background.service_worker, mf.action.default_popup, mf.options_ui.page,
+    mf.side_panel.default_path, 'src/panel/review.js'])
     ok(fs.existsSync(path.join(__dirname, '..', r)), `manifest path exists: ${r}`);
+  const popupJs = fs.readFileSync(SRC('popup/popup.js'), 'utf8');
+  ok(/chrome\.sidePanel\.open\(\{\s*tabId/.test(popupJs),
+    'popup opens the side panel directly — the click gesture does not survive a runtime hop to the service worker');
   const bg = fs.readFileSync(SRC('background.js'), 'utf8');
   const files = bg.match(/src\/content\/[^']+/g) || [];
   ok(files.length > 0, 'background declares injectable content files');
-  ok(/src\/shared\/schema\.js/.test(bg), 'MAIN-world injection includes shared/schema.js (the page realm needs the field ontology)');
-  ok(/src\/shared\/skills\.js/.test(bg), 'MAIN-world injection includes shared/skills.js (the panel skill widget and the one-by-one fill live in the page realm)');
+  ok(/src\/shared\/schema\.js/.test(bg), 'injection includes shared/schema.js (both realms need the field ontology)');
+  ok(/src\/shared\/skills\.js/.test(bg), 'injection includes shared/skills.js (the fill of a skills field happens in the page realm)');
   for (const f of files)
     ok(fs.existsSync(path.join(__dirname, '..', f)), `injected file exists: ${f}`);
 
@@ -56,26 +61,92 @@ async function main() {
     .filter((f) => /\bchrome\./.test(stripComments(fs.readFileSync(path.join(contentDir, f), 'utf8'))));
   eq(JSON.stringify(talkers), '["bridge.js"]', 'only bridge.js touches chrome.* in content code');
 
-  console.log('--- bridge relay (state crosses realms as JSON text) ---');
-  const w3 = new JSDOM('<p>x', { url: 'https://a.example.com/' }).window;
+  console.log('--- bridge (ISOLATED brain: state never crosses into the page realm) ---');
+  const w3 = fixture('greenhouse_mock.html').window;
   const relayed = [], posted = [];
   globalThis.window = w3;
+  globalThis.document = w3.document;
   globalThis.location = w3.location;
-  globalThis.chrome = { runtime: { onMessage: { addListener: (l) => relayed.push(l) }, sendMessage: (m) => posted.push(m) } };
+  globalThis.chrome = { runtime: { onMessage: { addListener: (l) => relayed.push(l) }, sendMessage: (m) => { posted.push(m); return Promise.resolve(); } } };
   w3.postMessage = (m, o) => posted.push([m, o]);   // spy: jsdom postMessage never delivers, so record what is sent
   const bridgeSrc = fs.readFileSync(SRC('content/bridge.js'), 'utf8');
   eval(bridgeSrc); eval(bridgeSrc);   // simulate re-injection
   eq(relayed.length, 1, 're-injection does not stack the bridge listener');
-  relayed[0]({ type: 'RA:STATE', state: { profile: { firstName: 'Faizan' } } }, {}, () => {});
-  eq(posted[0][0]['raf-bridge'], 'state', 'state is relayed into the page realm');
-  eq(JSON.parse(posted[0][0].state).profile.firstName, 'Faizan', 'state crosses as JSON text, not a live object');
+  const ack = [];
+  const P3 = { firstName: 'Faizan', lastName: 'Khan-Lastname', email: 'secret@x.example' };
+  const dispatch = (msg) => new Promise((resolve) => { relayed[0](msg, {}, (r) => { ack.push(r); resolve(r); }); });
+  await dispatch({ type: 'RA:STATE', state: { profile: P3, file: null, learned: {}, eeoOptIn: false, host: 'greenhouse.example.com' } });
+  const pageMsgs = posted.filter((x) => Array.isArray(x)).map((x) => JSON.stringify(x[0]));
+  ok(!pageMsgs.some((s) => s.includes('Khan-Lastname') || s.includes('secret@x.example')),
+    'no profile data is posted into the page realm');
+  const push3 = posted.find((m) => !Array.isArray(m) && m.type === 'RA:PROPOSALS');
+  ok(push3 && push3.proposals.length >= 10, 'scan+match run in ISOLATED and proposals are pushed to the panel');
+  ok(push3 && !JSON.stringify(push3.proposals).includes('"el"'),
+    'pushed proposals carry display data only, never DOM references');
+  // Fill: only the approved (fp, value) pair crosses into MAIN — never the rest of the profile.
+  const fn3 = push3.proposals.find((p) => p.key === 'firstName');
+  const fnAck = await dispatch({ type: 'RA:FILL', tabId: 1, item: { fp: fn3.field.fp, value: fn3.value, key: fn3.key, kind: fn3.field.kind } });
+  const fillMsg = posted.filter((x) => Array.isArray(x)).map((x) => x[0]).find((m) => m['raf-bridge'] === 'fill');
+  ok(!fillMsg, 'a text fill is applied in ISOLATED; MAIN is never asked');
+  ok(fnAck && fnAck.ok, 'the ISOLATED fill of a text row succeeds');
+  const resume3 = w3.document.getElementById('resume');
+  if (!resume3) throw new Error('greenhouse_mock.html lost its file input');
+  // Stub the file input with a FileList so the bridge sees the file field as ready.
+  const fakeFile = new w3.File(['%PDF-1.4 test bytes'], 'fake.pdf', { type: 'application/pdf' });
+  Object.defineProperty(resume3, 'files', {
+    configurable: true,
+    get() { return { length: 1, item: (i) => i === 0 ? fakeFile : null, 0: fakeFile }; },
+  });
+  // The resume arrives as base64 from chrome.storage, exactly like options.js stores it.
+  const storedFile = { name: 'fake.pdf', mime: 'application/pdf',
+    dataUrl: 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4 test bytes').toString('base64') };
+  await dispatch({ type: 'RA:STATE', state: { profile: P3, file: storedFile, learned: {}, eeoOptIn: false, host: 'greenhouse.example.com' } });
+  await sleep(10);
+  const filePush = posted.filter((m) => !Array.isArray(m) && m.type === 'RA:PROPOSALS').pop();
+  const drop3 = filePush && filePush.proposals.find((p) => p.field.kind === 'file');
+  if (!drop3) throw new Error('no file-field proposal after files was stubbed');
+  await dispatch({ type: 'RA:FILL', tabId: 1, item: { fp: drop3.field.fp, value: drop3.value, key: drop3.key, kind: 'dropzone' } });
+  await sleep(20);
+  const dropMsg = posted.filter((x) => Array.isArray(x)).map((x) => x[0]).find((m) => m['raf-bridge'] === 'fill');
+  ok(dropMsg && dropMsg.items.length === 1, 'a drop-zone fill routes to MAIN carrying one pair');
+  ok(dropMsg && dropMsg.nonce, 'every message to MAIN carries the session nonce');
+  ok(dropMsg && dropMsg.file, 'resume bytes ride the message only for a file field');
+  ok(!JSON.stringify(dropMsg).includes('Khan-Lastname') && !JSON.stringify(dropMsg).includes('secret@x.example'),
+    'the fill message carries only the approved pair, not the profile');
+  // Handshake: MAIN posts 'ready' on load; the bridge answers exactly once with the nonce.
   w3.dispatchEvent(new w3.MessageEvent('message', {
-    data: { 'raf-bridge': 'learn', from: 'raf-main', host: 'greenhouse.example.com', fp: 'abc', key: 'city' },
+    data: { 'raf-bridge': 'ready', from: 'raf-main' }, source: w3,
+  }));
+  await sleep(5);
+  const nonceMsg = posted.filter((x) => Array.isArray(x)).map((x) => x[0]).find((m) => m['raf-bridge'] === 'nonce');
+  ok(nonceMsg && typeof nonceMsg.nonce === 'string' && nonceMsg.nonce.length > 0,
+    'the bridge hands the nonce to the executor exactly once');
+  // Blocked EEO: answered in ISOLATED without MAIN ever being asked.
+  const gen3 = push3.proposals.find((p) => p.status === 'blocked');
+  const blockAck = await dispatch({ type: 'RA:FILL', tabId: 1, item: { fp: gen3.field.fp, value: 'Male', key: 'gender', kind: gen3.field.kind } });
+  ok(blockAck && blockAck.status === 'blocked', 'a blocked EEO row is answered blocked without reaching MAIN');
+  // P0-3: a learned remap for a hard-blocked field is never stored, and the row stays blocked.
+  const otpP = push3.proposals.find((p) => p.field.name === 'otp');
+  ok(otpP && otpP.status === 'blocked' && otpP.blockedReason === 'otp', 'the OTP field arrives at the bridge hard-blocked');
+  const editAck = await dispatch({ type: 'RA:EDIT', fp: otpP.field.fp, key: 'firstName' });
+  ok(editAck && editAck.ok === false && editAck.blocked === true, 'the bridge refuses to learn a remap for a blocked field');
+  ok(!posted.filter((m) => !Array.isArray(m) && m.type === 'RA:LEARN').some((m) => m.fp === otpP.field.fp),
+    'no RA:LEARN is sent for the blocked field');
+  // A learned remap from the overlay must carry the nonce; without it the bridge drops the message.
+  // source must be passed explicitly: jsdom leaves it null on dispatched events, but the real
+  // postMessage always sets it — and the bridge's e.source === window check depends on it.
+  w3.dispatchEvent(new w3.MessageEvent('message', {
+    data: { 'raf-bridge': 'learn', from: 'raf-main', fp: 'forged', key: 'city' }, source: w3,
+  }));
+  ok(!JSON.stringify(posted.slice(-3)).includes('forged'), 'a learn message without the nonce is dropped');
+  w3.dispatchEvent(new w3.MessageEvent('message', {
+    data: { 'raf-bridge': 'learn', from: 'raf-main', nonce: nonceMsg.nonce, host: 'greenhouse.example.com', fp: 'abc', key: 'city' },
+    source: w3,
   }));
   eq(JSON.stringify(posted[posted.length - 1]),
     JSON.stringify({ type: 'RA:LEARN', host: 'greenhouse.example.com', fp: 'abc', key: 'city' }),
-    'a learned remap travels out through the bridge');
-  delete globalThis.chrome; delete globalThis.window; delete globalThis.location;
+    'a learned remap with the matching nonce travels out through the bridge');
+  delete globalThis.chrome; delete globalThis.window; delete globalThis.location; delete globalThis.document;
 
   console.log('--- parser (single-column txt) ---');
   const p1 = RAF.parse.resume(fs.readFileSync(FIX('resume.txt'), 'utf8'));
@@ -222,6 +293,26 @@ async function main() {
   const second = RAF.match.build(fields, p1, learned, 'greenhouse.example.com');
   eq(second.find((p) => p.source === 'learned').key, 'middleName', 'learned override wins over ontology');
   eq(second.find((p) => p.source === 'learned').confidence, 'learned', 'confidence reported as learned');
+
+  console.log('--- P0-3 sensitive-field blocklist (never filled, never learned) ---');
+  const ghP = RAF.match.build(fields, p1, {}, 'greenhouse.example.com');
+  const sensOf = (id) => ghP.find((p) => p.field.id === id);
+  eq(sensOf('otp').status, 'blocked', 'OTP field (autocomplete one-time-code) is hard-blocked');
+  eq(sensOf('otp').blockedReason, 'otp', 'OTP block reason reported for tuning');
+  eq(sensOf('cc').blockedReason, 'payment', 'card field (cc-number) is hard-blocked as payment');
+  eq(sensOf('ssn').blockedReason, 'national-id', 'SSN field is hard-blocked as a national id');
+  ok(sensOf('hn').hardBlocked, 'do_not_fill honeypot is hard-blocked');
+  eq(sensOf('trap').blockedReason, 'honeypot-name', 'opacity:0 trap field is hard-blocked');
+  const optIn = RAF.match.build(fields, p1, {}, 'greenhouse.example.com', { eeoOptIn: true });
+  eq(optIn.find((p) => p.field.id === 'otp').status, 'blocked', 'the hard block survives the EEO opt-in');
+  eq(optIn.find((p) => p.field.id === 'cc').value, '', 'no value is ever proposed for a blocked field');
+  const learnedSsn = { 'greenhouse.example.com': {} };
+  learnedSsn['greenhouse.example.com'][sensOf('ssn').field.fp] = 'fullName';
+  eq(RAF.match.build(fields, p1, learnedSsn, 'greenhouse.example.com').find((p) => p.field.id === 'ssn').status,
+    'blocked', 'a learned remap cannot un-block a sensitive field');
+  eq(RAF.fill.fillField(sensOf('otp').field, '123456', { eeoOptIn: true }), 'blocked',
+    'the filler refuses an OTP field even with opt-in');
+  ok(sensOf('zip').status !== 'blocked', 'Postal Code is not mistaken for an OTP field');
 
 
   console.log('--- fillers (Greenhouse, verified status) ---');
@@ -435,36 +526,61 @@ async function main() {
   RAF.panel.unmount(d);
   eq(d.getElementById('raf-panel-host'), null, 'panel unmounts cleanly');
 
-  console.log('--- content wiring (bridge relays state, panel opens in the page realm) ---');
+  console.log('--- content wiring (MAIN world is a minimal executor) ---');
   const gh2 = fixture('greenhouse_mock.html');
   const w2 = gh2.window;
   const MAIN_WORLD = ['shared/schema.js', 'shared/skills.js', 'content/detect.js', 'content/match.js',
-    'content/fill.js', 'content/panel.js', 'content/scan.js', 'content/main.js'];
+    'content/fill.js', 'content/panel.js', 'content/main.js'];
+  // source is set explicitly because the executor rejects events whose source is not its own window
+  const post = (data) => w2.dispatchEvent(new w2.MessageEvent('message', { data, source: w2 }));
+  const toPage = [];
+  w2.postMessage = (m, o) => toPage.push([m, o]);   // spy installed BEFORE eval: 'ready' fires on load
   for (const f of MAIN_WORLD)
     w2.eval(fs.readFileSync(SRC(f), 'utf8'));   // the MAIN-world files, in the page realm
-  const post = (data) => w2.dispatchEvent(new w2.MessageEvent('message', { data }));
-  post({ 'raf-bridge': 'open', from: 'raf-bridge' });
-  eq(w2.document.getElementById('raf-panel-host'), null, 'open before state is a no-op (no chrome access in this realm)');
-  post({ 'raf-bridge': 'state', from: 'raf-bridge',
-    state: JSON.stringify({ profile: p1, file: null, learned: {}, eeoOptIn: false, host: 'greenhouse.example.com' }) });
-  post({ 'raf-bridge': 'open', from: 'raf-bridge' });
+  ok(toPage.map((x) => x[0]).some((m) => m['raf-bridge'] === 'ready'),
+    'the executor asks for the session nonce on load');
+
+  // P0-2 handshake: a stand-in bridge answers with a nonce, then commands carry it.
+  const NONCE = 'test-nonce';
+  post({ 'raf-bridge': 'nonce', from: 'raf-bridge', nonce: NONCE });
+  const fnProp = proposals.find((p) => p.key === 'firstName');
+  post({ 'raf-bridge': 'fill', from: 'raf-bridge', reqId: 'req-x',
+    items: [{ fp: fnProp.field.fp, value: 'HACKED', key: 'firstName', kind: 'text' }], eeo: false, file: null });
+  eq(w2.document.getElementById('first_name').value, '', 'a fill without the matching nonce is dropped');
+
+  // Fill command: only approved (fp, value) pairs, no profile.
+  post({ 'raf-bridge': 'fill', from: 'raf-bridge', nonce: NONCE, reqId: 'req-1',
+    items: [{ fp: fnProp.field.fp, value: 'Faizan', key: 'firstName', kind: 'text' }], eeo: false, file: null });
+  await sleep(50);
+  eq(w2.document.getElementById('first_name').value, 'Faizan', 'MAIN fills the approved pair by fingerprint');
+  const back = toPage.map((x) => x[0]).find((m) => m['raf-bridge'] === 'filled');
+  ok(back && back.reqId === 'req-1', 'MAIN answers with the request id');
+  ok(back && back.nonce === NONCE, 'the answer carries the session nonce');
+  ok(back && back.results.some((r) => r.fp === fnProp.field.fp && r.status === 'filled'),
+    'the fill status returns per field');
+
+  // Overlay fallback: rendered only from an 'open' carrying serialized proposals.
+  const ser = proposals.map((p) => ({
+    field: { fp: p.field.fp, label: p.field.label, kind: p.field.kind, name: p.field.name, required: !!p.field.required },
+    value: p.value, key: p.key, status: p.status, confidence: p.confidence, group: p.group,
+  }));
+  post({ 'raf-bridge': 'open', from: 'raf-bridge', nonce: NONCE, proposals: ser });
   const host2 = w2.document.getElementById('raf-panel-host');
-  ok(host2, 'panel opens from bridge messages');
-  ok(host2.shadowRoot.querySelectorAll('.row').length >= 10, 'bridge-opened panel lists the fields');
-  post({ 'raf-bridge': 'close', from: 'raf-bridge' });
-  eq(w2.document.getElementById('raf-panel-host'), null, 'panel closes from a bridge message');
+  ok(host2, 'overlay fallback opens from the bridge open message');
+  ok(host2 && host2.shadowRoot.querySelectorAll('.row').length >= 10, 'fallback overlay lists the fields');
+  post({ 'raf-bridge': 'close', from: 'raf-bridge', nonce: NONCE });
+  eq(w2.document.getElementById('raf-panel-host'), null, 'overlay closes from a bridge message');
 
   console.log('--- content wiring (page-realm failure is visible, never silent) ---');
   const w4 = fixture('greenhouse_mock.html').window;
-  for (const f of MAIN_WORLD.filter((f) => f !== 'shared/schema.js'))   // the realm background.js used to inject
+  for (const f of MAIN_WORLD.filter((f) => f !== 'shared/schema.js'))   // break it on purpose
     w4.eval(fs.readFileSync(SRC(f), 'utf8'));
-  const post4 = (data) => w4.dispatchEvent(new w4.MessageEvent('message', { data }));
-  post4({ 'raf-bridge': 'state', from: 'raf-bridge',
-    state: JSON.stringify({ profile: p1, file: null, learned: {}, eeoOptIn: false, host: 'greenhouse.example.com' }) });
-  post4({ 'raf-bridge': 'open', from: 'raf-bridge' });
+  const post4 = (data) => w4.dispatchEvent(new w4.MessageEvent('message', { data, source: w4 }));
+  post4({ 'raf-bridge': 'nonce', from: 'raf-bridge', nonce: NONCE });
+  post4({ 'raf-bridge': 'open', from: 'raf-bridge', nonce: NONCE, proposals: ser });
   const host3 = w4.document.getElementById('raf-panel-host');
   ok(host3 && host3.shadowRoot.querySelector('.note').textContent.includes('Panel failed'),
-    'a page-realm crash reports itself in the panel instead of leaving nothing on screen');
+    'a page-realm crash reports itself in the overlay instead of leaving nothing on screen');
 
   console.log('--- options page (dedicated skills adder) ---');
   const ohtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'options', 'options.html'), 'utf8');
@@ -537,9 +653,35 @@ async function main() {
     for (const e of fs.readdirSync(dir, { withFileTypes: true }))
       allFiles.push(e.isDirectory() ? path.join(dir, e.name) : path.join(dir, e.name));
   })(path.join(__dirname, '..', 'src'));
-  const text = allFiles.filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(f, 'utf8')).join(' ');
-  const net = text.match(/\bfetch\(|XMLHttpRequest|navigator\.sendBeacon|new WebSocket\(|\bhttp:\/\//g) || [];
-  eq(net.length, 0, 'zero network calls in the source');
+  // P0-4: the check covers ALL of src/, vendored lib included, and catches EventSource, dynamic
+  // import(), injected script/img tags, new Worker( and any http(s):// literal — not just the four
+  // primitives the old check knew about.
+  const NET_PATTERNS = {
+    'fetch(': /\bfetch\(/,
+    'XMLHttpRequest': /XMLHttpRequest/,
+    'sendBeacon': /navigator\.sendBeacon/,
+    'new WebSocket(': /new WebSocket\(/,
+    'EventSource': /EventSource/,
+    'dynamic import()': /\bimport\s*\(/,
+    'new Worker(': /new Worker\(/,
+    'script tag': /<script[\s>]/i,
+    'img tag': /<img[\s>]/i,
+    'http(s):// literal': /https?:\/\//,
+  };
+  const violations = [];
+  for (const f of allFiles.filter((x) => x.endsWith('.js'))) {
+    const t = fs.readFileSync(f, 'utf8');
+    for (const [name, re] of Object.entries(NET_PATTERNS))
+      if (re.test(t)) violations.push(`${path.basename(f)}: ${name}`);
+  }
+  eq(violations.length, 0, `zero network primitives across src/ incl. vendored lib${violations.length ? ' - ' + violations.join(', ') : ''}`);
+  // pdfjs audit (read-only): pinned strictly to local bundled assets, never a CDN.
+  const parseSrc = fs.readFileSync(SRC('shared/parse.js'), 'utf8');
+  ok(/isEvalSupported:\s*false/.test(parseSrc), 'pdf.js runs with isEvalSupported:false (no eval)');
+  ok(/disableFontFace:\s*true/.test(parseSrc), 'pdf.js runs with disableFontFace:true (no @font-face from embedded fonts)');
+  ok(/cMapUrl:\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js cMapUrl is extension-local, never a CDN');
+  ok(/standardFontDataUrl:\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js standardFontDataUrl is extension-local');
+  ok(/workerSrc\s*=\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js worker is the bundled local worker');
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

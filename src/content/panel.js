@@ -43,7 +43,7 @@
   const HOST = 'raf-panel-host';
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  function mount(doc) {
+  function mount(doc, bare) {
     let host = doc.getElementById(HOST);
     if (!host) {
       host = doc.createElement('div');
@@ -54,6 +54,15 @@
     if (!root.querySelector('style')) {
       const st = root.ownerDocument.createElement('style');
       st.textContent = CSS;
+      root.appendChild(st);
+    }
+    // bare = rendered inside our own extension page (side panel), not over a web page: no fixed
+    // overlay chrome, fill the column instead.
+    if (bare && !root.querySelector('.bare-style')) {
+      const st = root.ownerDocument.createElement('style');
+      st.className = 'bare-style';
+      st.textContent = '.panel { position: static; top: auto; right: auto; width: auto; '
+        + 'max-height: none; box-shadow: none; border: none; border-radius: 0; }';
       root.appendChild(st);
     }
     let panel = root.querySelector('.panel');
@@ -92,7 +101,8 @@
   };
 
   function render(doc, proposals, handlers) {
-    const panel = mount(doc);
+    const panel = mount(doc, !!handlers.bare);
+    panel.__bare = !!handlers.bare;
     panel.__proposals = proposals;
     panel.__handlers = handlers;
     const keyList = (handlers.keys || NS.schema.fields).filter((k) => k.kind !== 'file');
@@ -171,7 +181,15 @@
     panel.addEventListener('click', async (e) => {
       const h = panel.__handlers;
       const btn = e.target;   // jsdom nulls e.target once dispatch ends; an await below would see null
-      if (btn.classList.contains('x')) { unmount(doc); return; }
+      if (btn.classList.contains('x')) {
+        if (panel.__bare) {
+          // Side panel: there is nothing to unmount — tell the user how to reopen it.
+          panel.innerHTML = '<div class="note">Review closed. Reopen it from the toolbar popup.</div>';
+        } else {
+          unmount(doc);
+        }
+        return;
+      }
       if (!btn.classList.contains('go')) return;
       btn.disabled = true;
       for (const p of panel.__proposals.filter((x) => x.status === 'ready')) {

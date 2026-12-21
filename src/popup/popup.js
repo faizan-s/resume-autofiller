@@ -1,6 +1,5 @@
 // Popup: status, panel launch, EEO opt-in, optional-permission grant for cross-origin frames.
 const $ = (id) => document.getElementById(id);
-const hostOf = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
 
 // Declared as optional_permissions in the manifest; the popup asks for them only when a frame is blocked.
 const OPTIONAL_HOSTS = [
@@ -24,16 +23,29 @@ async function init() {
   $('eeo').checked = state.eeoOptIn;
   $('open').disabled = !ready;
 
-  // Prime the content script (if already injected) with the current profile + host.
-  chrome.tabs.sendMessage(tab.id, { type: 'RA:STATE', state: { ...state, host: hostOf(tab.url) } }).catch(() => {});
+  const scheme = (tab.url || '').split(':')[0];
+  if (scheme !== 'http' && scheme !== 'https') {
+    $('open').disabled = true;
+    $('frames').textContent = 'This page cannot be scripted (chrome://, file://, store pages).';
+  }
 
+  // Prime is now done by the service worker (RA:PREP), which also injects; the popup no longer
+  // pushes state straight at the tab.
   $('open').addEventListener('click', async () => {
-    const out = await chrome.runtime.sendMessage({ type: 'RA:OPEN', tabId: tab.id, url: tab.url });
+    const out = await chrome.runtime.sendMessage({ type: 'RA:PREP', tabId: tab.id, url: tab.url });
     if (out && out.blocked && out.blocked.length) {
       $('frames').textContent = `Skipped ${out.blocked.length} cross-origin frame(s): fields there need access.`;
       $('grant').classList.remove('hidden');
+    }
+    if (chrome.sidePanel) {
+      // sidePanel.open() must ride a user gesture, and the gesture does not survive the
+      // sendMessage round trip above — so the popup calls it directly, not the service worker.
+      await chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+      $('frames').textContent = 'Side panel opened. Review, then press Fill.';
     } else {
-      $('frames').textContent = out && out.ok ? 'Panel opened. Review, then press Fill.' : 'Page not reachable.';
+      // Fallback (no side panel API): the injected overlay in the page.
+      const out2 = await chrome.runtime.sendMessage({ type: 'RA:OPEN', tabId: tab.id, url: tab.url });
+      $('frames').textContent = out2 && out2.ok ? 'Overlay opened. Review, then press Fill.' : 'Page not reachable.';
     }
   });
 
