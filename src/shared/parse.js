@@ -35,7 +35,7 @@
   }
 
 
-  const SECTION = /^(experience|work\s+experience|employment|professional\s+experience|education|skills|technical\s+skills|projects|certifications?|summary|profile|contact|languages|awards|publications|volunteer(ing)?|interests|references|activities)\b/i;
+  const SECTION = /^(experience|work\s+experience|employment|professional\s+experience|education|skills|technical\s+skills|core\s+competencies|soft\s*skills|programming\s+languages|tools|projects|certifications?|summary|profile|contact|languages|awards|publications|volunteer(ing)?|interests|references|activities)\b/i;
   const NOT_NAME = /(engineer|developer|manager|designer|analyst|consultant|scientist|architect|specialist|director|intern|resume|curriculum|vitae|@|http|\d)/i;
   const NAME_RE = /^[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){1,3}$/;
   const TITLE_RE = /(engineer|developer|manager|designer|analyst|consultant|scientist|architect|specialist|director|lead|intern|president|officer|administrator|coordinator|accountant|nurse|teacher|researcher)/i;
@@ -202,6 +202,11 @@
       ...education(raw, marks),
       ...experience(body, marks, raw),
     };
+    // Skills: the skills section plus skills used inside bullets, canonicalized by shared/skills.js.
+    if (NS.skills && NS.skills.extract) {
+      const found = NS.skills.extract(flat);
+      if (found.length) profile.skills = NS.skills.join(found);
+    }
     const email = flat.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
     if (email) profile.email = email[0];
     const phone = findPhone(body.slice(0, 25).join('\n'));

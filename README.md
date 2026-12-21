@@ -6,10 +6,18 @@ A Chrome/Edge extension (Manifest V3) that fills job application forms from your
 
 ## How it works
 
-1. **Import** — the options page parses a PDF, DOCX, or text/Markdown resume into a structured profile (name, contact info, education, experience, links, address). You can hand-edit any field before saving.
+1. **Import** — the options page parses a PDF, DOCX, or text/Markdown resume into a structured profile (name, contact info, education, experience, links, address, skills). You can hand-edit any field before saving.
 2. **Scan** — on an application page the extension detects form fields: labels, `label[for]`, wrapped labels, `aria-label`/`aria-labelledby`, fieldset legends, autocomplete attributes, and hidden inputs (which are skipped).
 3. **Match** — each detected field is mapped to a key in the field ontology (`src/shared/schema.js`: `firstName`, `email`, `resumeFile`, `workAuthorization`, …) using fuzzy label matching, with per-host learned overrides that win over the ontology once you correct a mistake.
 4. **Review, then Fill** — a Shadow-DOM panel lists every proposal with its value and status. Press **Fill** and it writes each value using native input setters (so React's change tracking fires), then verifies what landed. Unfilled/unmatched fields report `needs-manual` instead of faking success.
+
+## Skills adder
+
+Many ATS skill questions are pickers, not text boxes: a typeahead box where you type one skill, pick the dropdown option, the box clears, and you repeat for the next skill. A single blob of text in the Skills field will not fill those widgets, so the profile stores skills as **one skill per chip** and the fill routine replays that exact dance.
+
+- **Options page → Skills adder** — "Add all skills from the resume" pulls every skill out of the imported text (from the skills sections *and* from bullets: a "Kubernetes-based deploy pipeline" counts as Kubernetes), canonicalizes short forms (`node.js` → Node.js, `postgres` → PostgreSQL, `k8s` → Kubernetes, `CI/CD`), and drops filler words ("Familiar with Terraform" becomes Terraform). Type a single skill in the search box and press Enter, or pick from the filtered list; paste a comma-separated list (`react, python, java`) and Enter adds them all as separate chips. The dictionary is bundled in `src/shared/skills.js`, so the picker works offline.
+- **In the panel** — the Skills row is the same widget: chips plus a search box that suggests matching skills one at a time, excluding what is already added.
+- **On Fill** — for a skill picker the fill types one skill, clicks the option the widget renders, clears the box, and moves to the next skill; for a `select[multiple]` skill question it picks each matching option. A skill the site does not offer is counted, not faked: the row shows `needs-verify` with a `3/4 skills` badge, so a partial fill is visible. A typed word in a box that never committed is reported `needs-manual`.
 
 ## Installation
 
@@ -47,6 +55,7 @@ src/
   shared/
     schema.js            Field ontology (the canonical keys everything maps to)
     parse.js             Resume text -> profile (names, contact, education, experience)
+    skills.js            Skill dictionary, resume skill extraction, and the add-a-skill widget
   content/
     bridge.js            ISOLATED-world shim: the only content file that touches chrome.*
     detect.js            DOM -> field descriptors (labels, kinds, shadow roots)
@@ -68,7 +77,7 @@ npm install     # only dev dependency: jsdom
 npm test        # node test/run.js
 ```
 
-The suite covers the parser, detector, matcher, fillers, panel, realm-split wiring, and asserts there are no network calls anywhere in `src/`. To check the file-attach path in a real browser, load the unpacked extension and open `test/spike-browser.html`.
+The suite covers the parser, detector, matcher, fillers, the skills adder (extraction, canonicalization, the search-and-select widget, and one-by-one filling into a mock skill picker), the panel, realm-split wiring, and asserts there are no network calls anywhere in `src/`. To check the file-attach path in a real browser, load the unpacked extension and open `test/spike-browser.html`.
 
 ## Privacy
 

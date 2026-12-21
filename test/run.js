@@ -22,6 +22,7 @@ function fixture(name, host) {
 
 require(SRC('shared/schema.js'));
 require(SRC('shared/parse.js'));
+require(SRC('shared/skills.js'));
 require(SRC('content/detect.js'));
 require(SRC('content/match.js'));
 require(SRC('content/fill.js'));
@@ -41,6 +42,7 @@ async function main() {
   const files = bg.match(/src\/content\/[^']+/g) || [];
   ok(files.length > 0, 'background declares injectable content files');
   ok(/src\/shared\/schema\.js/.test(bg), 'MAIN-world injection includes shared/schema.js (the page realm needs the field ontology)');
+  ok(/src\/shared\/skills\.js/.test(bg), 'MAIN-world injection includes shared/skills.js (the panel skill widget and the one-by-one fill live in the page realm)');
   for (const f of files)
     ok(fs.existsSync(path.join(__dirname, '..', f)), `injected file exists: ${f}`);
 
@@ -261,6 +263,100 @@ async function main() {
   eq(comboStatus, 'filled', 'combobox typed value lands');
   eq(comboInput.value || comboInput.textContent, 'Austin', 'combobox shows the typed value (no fake option click)');
 
+  console.log('--- skills adder (every skill from the resume, as single canonical skills) ---');
+  eq(RAF.skills.parse(p1.skills).join(', '), 'Go, Python, TypeScript, PostgreSQL, Kubernetes, gRPC, GitHub',
+    'the skills section becomes single canonical skills, in resume order');
+  eq(RAF.skills.parse(p2.skills).join(', '), 'SQL, Tableau, Excel, Python', 'the markdown skills section too');
+
+  const p4 = RAF.parse.resume(fs.readFileSync(FIX('resume_skills.txt'), 'utf8'));
+  eq(RAF.skills.parse(p4.skills).join(', '),
+    'Node.js, React, PostgreSQL, Kubernetes, Python, TypeScript, Docker, AWS, CI/CD, Terraform, Grafana, Redis, '
+    + 'Communication, Mentoring, Code Review, GraphQL, Kafka, gRPC, Go',
+    'short forms canonicalize (node.js, postgres, k8s, CI/CD), filler words are dropped, and skills used '
+    + 'inside bullets (Kubernetes, gRPC, GraphQL, Kafka, Go) count as skills too');
+  eq(RAF.skills.parse('react, React, react').length, 1, 'one skill per entry, case-insensitive dedupe');
+  eq(RAF.skills.canonical('node'), 'Node.js', 'bare "node" canonicalizes');
+  eq(RAF.skills.canonical('k8s'), 'Kubernetes', 'k8s canonicalizes');
+  eq(RAF.skills.canonical('zzznotaskill'), '', 'an unknown word is not forced into the dictionary');
+
+  console.log('--- skills adder widget (search one skill, pick it, repeat) ---');
+  const wdom = new JSDOM('<!doctype html><html><body><div id="adder"></div></body></html>', { pretendToBeVisual: true });
+  const wd = wdom.window.document;
+  const wwin = wdom.window;
+  const chipText = (c) => c.textContent.replace(/\u00d7/g, '').trim();
+  const chips = () => Array.from(wd.querySelectorAll('.raf-chip'));
+  const ctl = RAF.skills.mount(wd.getElementById('adder'), 'react, k8s', () => {});
+  const ctlInput = ctl.input;
+  const typed = (v) => { ctlInput.value = v; ctlInput.dispatchEvent(new wwin.Event('input', { bubbles: true })); };
+  const press = (key) => ctlInput.dispatchEvent(new wwin.KeyboardEvent('keydown', { key, bubbles: true }));
+  const sug = (label) => Array.from(wd.querySelectorAll('.raf-suggest button')).find((b) => b.textContent === label);
+
+  eq(chips().map(chipText).join(', '), 'React, Kubernetes', 'stored skills come back as chips, canonicalized');
+  typed('Pos');
+  ok(sug('PostgreSQL'), 'typing a few letters suggests the matching skill from the bundled dictionary');
+  ok(wd.querySelector('.raf-suggest button').textContent.startsWith('+ '),
+    'the typed word itself is offered, so a skill outside the dictionary can be added too');
+  typed('re');
+  ok(!sug('React'), 'a skill already added is not offered again');
+  ok(sug('REST APIs'), 'the list keeps matching skills that fit what was typed');
+  typed('PostgreSQL');
+  sug('PostgreSQL').click();
+  eq(chips().length, 3, 'picking one suggestion adds exactly one skill');
+  typed('Postman');
+  ok(sug('Postman'), 'the list filters as more letters are typed');
+  typed('react');
+  press('Enter');
+  eq(chips().length, 3, 'Enter commits a single skill, canonicalized, no duplicate of an existing chip');
+  typed('terraform, figma, aws');
+  press('Enter');
+  eq(chips().map(chipText).join(', '),
+    'React, Kubernetes, PostgreSQL, Terraform, Figma, AWS',
+    'a comma-separated paste becomes one chip per skill, canonicalized');
+  typed('flare8');
+  sug('+ flare8').click();
+  eq(chipText(chips()[6]), 'flare8', 'a skill outside the dictionary lands as typed');
+  chips()[6].querySelector('.raf-x').click();
+  eq(chips().length, 6, 'the chip remove button takes that skill off the list');
+  ctlInput.value = 'ts';
+  press('Enter');
+  eq(chipText(chips()[6]), 'TypeScript', 'short forms land as canonical chips (ts -> TypeScript)');
+  ctlInput.value = 'docker';
+  ctlInput.dispatchEvent(new wwin.Event('blur'));
+  ok(chips().some((c) => chipText(c) === 'Docker'), 'blurring the search box commits what was typed');
+  ctl.set('postgres, react, node');
+  eq(chips().map(chipText).join(', '), 'PostgreSQL, React, Node.js', 're-importing a resume replaces the whole list');
+  eq(ctl.tags().join(', '), 'PostgreSQL, React, Node.js', 'the widget hands the list back to the caller');
+
+  console.log('--- skills fill (typing them into the site picker, one at a time) ---');
+  const sw = fixture('skills_widget_mock.html');
+  const swd = sw.window.document;
+  const swFields = RAF.detect.scan(swd);
+  const skillsF = swFields.find((f) => f.name === 'skills_widget');
+  const multiF = swFields.find((f) => f.name === 'skills_multi');
+  eq(skillsF && skillsF.kind, 'combobox', 'the typeahead skill picker is detected as a combobox');
+  eq(multiF && multiF.kind, 'combobox', 'select[multiple] counts as a combobox, so it fans out instead of taking the first option');
+
+  const sstats = {};
+  const sst = await RAF.fill.fillField(skillsF, 'React, Go, Tableau, Docker', { key: 'skills', stats: sstats, timeoutMs: 250 });
+  eq(sst, 'needs-verify', '3 of 4 skills landed, so the row says needs-verify, never a blanket filled');
+  eq(JSON.stringify([sstats.added, sstats.want]), JSON.stringify([3, 4]),
+    'the skills that landed are counted, so the panel can show 3/4');
+  eq(sw.window.__picked().join(', '), 'React, Go, Docker',
+    'skills go in one at a time, in profile order; Tableau is skipped because the site does not offer it');
+  eq(swd.getElementById('skills_widget').value, '', 'the search box is cleared before the next skill is typed');
+
+  const mstats = {};
+  const mst = await RAF.fill.fillField(multiF, 'React, Go, Tableau, Docker', { key: 'skills', stats: mstats, timeoutMs: 250 });
+  eq(Array.from(swd.querySelectorAll('#skills_multi option')).filter((o) => o.selected).map((o) => o.textContent.trim()).join(', '),
+    'React, Go, Docker', 'a multi-select skill question has every matching option picked, one by one');
+  eq(mst, 'needs-verify', 'the multi-select reports the missing skill honestly too');
+
+  eq(await RAF.fill.fillField(skillsF, 'React', { key: 'skills', stats: {}, timeoutMs: 250 }), 'filled',
+    'one skill on its own is typed and confirmed by the committed chip, not by typed text');
+  eq(await RAF.fill.fillField(skillsF, 'Kubernetes', { key: 'skills', stats: {}, timeoutMs: 250 }), 'needs-manual',
+    'a skill the site does not offer is reported needs-manual, not faked as filled');
+  eq(RAF.fill.skillsOf('React, Go', { key: 'city' }).length, 0, 'only the skills field fans out, other fields never do');
+
   console.log('--- fillers (Workday combobox, shadow DOM, contenteditable, checkbox) ---');
   const wEl = wf.find((f) => f.id === 'da-country');
   eq(await RAF.fill.fillField(wEl, 'San Francisco', ctx), 'filled', 'Workday combobox typed value lands');
@@ -317,14 +413,33 @@ async function main() {
   mapSelect.dispatchEvent(new (shadow.ownerDocument.defaultView).Event('change', { bubbles: true }));
   eq(panel.querySelector('.row[data-status=skip]').dataset.status, 'skip', 'dropdown can skip a field');
 
+  const skillsProp = proposals.find((p) => p.key === 'skills');
+  ok(skillsProp, 'the skills field is proposed to the panel');
+  const skillsRow = panel.querySelector(`.row[data-fp="${skillsProp.field.fp}"]`);
+  ok(skillsRow.querySelector('.skillbox .raf-tag-input'), 'the skills row carries its own single-skill search box');
+  eq(skillsRow.querySelectorAll('.raf-chip').length, 7, 'every skill from the resume shows as a chip in that row');
+  const si = skillsRow.querySelector('.raf-tag-input');
+  si.value = 'mysql';
+  si.dispatchEvent(new (shadow.ownerDocument.defaultView).Event('input', { bubbles: true }));
+  const msug = Array.from(skillsRow.querySelectorAll('.raf-suggest button')).find((b) => b.textContent === 'MySQL');
+  ok(msug, 'the row suggests the matching skill, to add one at a time');
+  msug.click();
+  eq(skillsProp.value, 'Go, Python, TypeScript, PostgreSQL, Kubernetes, gRPC, GitHub, MySQL',
+    'adding one skill in the panel row updates the proposal value');
+  skillsProp.status = 'needs-verify'; skillsProp.added = 7; skillsProp.want = 8;
+  RAF.panel.render(d, proposals, { keys: RAF.schema.fields, onKey: () => {}, onValue: () => {}, onFill: () => 'filled' });
+  const skillsRow2 = panel.querySelector(`.row[data-fp="${skillsProp.field.fp}"]`);
+  eq(skillsRow2.querySelector('.count').textContent, '7/8 skills', 'the row shows how many skills landed after Fill');
+  eq(skillsRow2.querySelector('.st').textContent, 'needs-verify', 'the status string stays clean, the count lives in its own badge');
+
   RAF.panel.unmount(d);
   eq(d.getElementById('raf-panel-host'), null, 'panel unmounts cleanly');
 
   console.log('--- content wiring (bridge relays state, panel opens in the page realm) ---');
   const gh2 = fixture('greenhouse_mock.html');
   const w2 = gh2.window;
-  const MAIN_WORLD = ['shared/schema.js', 'content/detect.js', 'content/match.js', 'content/fill.js',
-    'content/panel.js', 'content/scan.js', 'content/main.js'];
+  const MAIN_WORLD = ['shared/schema.js', 'shared/skills.js', 'content/detect.js', 'content/match.js',
+    'content/fill.js', 'content/panel.js', 'content/scan.js', 'content/main.js'];
   for (const f of MAIN_WORLD)
     w2.eval(fs.readFileSync(SRC(f), 'utf8'));   // the MAIN-world files, in the page realm
   const post = (data) => w2.dispatchEvent(new w2.MessageEvent('message', { data }));
@@ -350,6 +465,71 @@ async function main() {
   const host3 = w4.document.getElementById('raf-panel-host');
   ok(host3 && host3.shadowRoot.querySelector('.note').textContent.includes('Panel failed'),
     'a page-realm crash reports itself in the panel instead of leaving nothing on screen');
+
+  console.log('--- options page (dedicated skills adder) ---');
+  const ohtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'options', 'options.html'), 'utf8');
+  const ojs = fs.readFileSync(SRC('options/options.js'), 'utf8');
+  const ocss = fs.readFileSync(SRC('options/options.css'), 'utf8');
+  ok(/id="skillsAdder"/.test(ohtml), 'the options page has the skills adder panel');
+  ok(/id="skillsText"/.test(ohtml), 'with a box for comma-separated skill lists');
+  ok(/id="skillsFromResume"/.test(ohtml), 'and one button that pulls every skill out of the resume');
+  ok(/id="skillsClear"/.test(ohtml), 'and a clear-all button');
+  ok(/src="\.\.\/shared\/skills\.js"/.test(ohtml), 'the options page loads the skills module');
+  ok(/RAF\.skills\.mount\(\$\('#skillsAdder'\)/.test(ojs), 'the adder is mounted from the saved profile');
+  ok(/RAF\.skills\.extract\(lastResumeText\)/.test(ojs), '"add all from the resume" extracts from the parsed resume text');
+  ok(/RAF\.skills\.parse\(\$\('#skillsText'\)\.value\)/.test(ojs), 'the paste box splits comma-separated values into single skills');
+  ok(/keydown.*Enter/.test(ojs), 'Enter commits what is typed in the adder');
+  ok(/RAF\.skills\.join\(skillsCtl\.tags\(\)\)/.test(ojs), 'Save writes the chips back as single skills in profile.skills');
+  ok(/f\.key === 'skills'/.test(ojs), 'skills are edited in the adder, not as one text blob');
+  ok(/\.[\w-]*\[hidden\]\s*\{\s*display:\s*none/.test(ocss), 'the suggestion list hides properly, since display:flex overrides the default [hidden] rule');
+
+  // run the options page for real, in a simulated page with stubbed chrome.storage
+  const runOptions = async () => {
+    const ow = new JSDOM(ohtml.replace(/<script src="[^"]+"><\/script>/g, ''), { pretendToBeVisual: true });
+    const saved = [];
+    globalThis.window = ow.window;
+    globalThis.document = ow.window.document;
+    globalThis.chrome = { storage: { local: {
+      get: () => Promise.resolve({ profile: { skills: 'react, k8s' } }),
+      set: (o) => { saved.push(o); return Promise.resolve(); },
+      clear: () => Promise.resolve(),
+    } } };
+    eval(fs.readFileSync(SRC('shared/schema.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('shared/parse.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('shared/skills.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('options/options.js'), 'utf8'));
+    const od = ow.window.document;
+    const ochip = (c) => c.textContent.replace(/\u00d7/g, '').trim();
+    const ochips = () => Array.from(od.querySelectorAll('#skillsAdder .raf-chip')).map(ochip);
+    const otype = (el, v) => { el.value = v; el.dispatchEvent(new ow.window.Event('input', { bubbles: true })); };
+    const okey = (el, k) => el.dispatchEvent(new ow.window.KeyboardEvent('keydown', { key: k, bubbles: true }));
+    const osug = (label) => Array.from(od.querySelectorAll('#skillsAdder .raf-suggest button')).find((b) => b.textContent === label);
+    await sleep(0);
+    eq(ochips().join(', '), 'React, Kubernetes', 'saved skills come back as chips on the options page');
+    const obox = od.querySelector('#skillsText');
+    otype(obox, 'python, docker');
+    okey(obox, 'Enter');
+    eq(ochips().join(', '), 'React, Kubernetes, Python, Docker',
+      'a comma-separated paste in the adder box becomes one chip per skill');
+    const oinput = od.querySelector('#skillsAdder .raf-tag-input');
+    otype(oinput, 'gr');
+    ok(osug('Grafana'), 'the single-skill search box suggests skills that fit what was typed');
+    ok(od.querySelector('#skillsAdder .raf-suggest button').textContent.startsWith('+ '),
+      'and offers the typed word itself, for skills outside the dictionary');
+    osug('Grafana').click();
+    eq(ochips().length, 5, 'picking a suggestion adds exactly one skill');
+    eq(oinput.value, '', 'the search box is cleared after each pick, ready for the next skill');
+    ok(/5 skills/.test(od.querySelector('#skillsCount').textContent), 'the panel shows how many skills are set');
+    od.querySelector('#save').click();
+    await sleep(0);
+    eq(saved[0].profile.skills, 'React, Kubernetes, Python, Docker, Grafana',
+      'Save writes the chips back into the profile as single skills');
+    ok(!Array.from(od.querySelectorAll('#editor input')).some((i) => i.dataset.key === 'skills'),
+      'skills are edited in the adder, not as one text blob in the profile editor');
+    globalThis.window = null;
+    globalThis.document = null;
+  };
+  await runOptions();
 
   console.log('--- no network calls anywhere ---');
   const allFiles = [];

@@ -1,0 +1,26 @@
+AISHA VERMA
+Backend Engineer
+Seattle, WA 98101
+aisha.verma@example.com | (206) 555-0166
+
+SUMMARY
+Backend engineer with 6 years shipping distributed services in node.js and go.
+
+EXPERIENCE
+Backend Engineer — Northwind Systems (2019 - Present)
+  - Shipped a Kubernetes-based deploy pipeline; cut build time 35%.
+  - Introduced gRPC contracts between services and added GraphQL subscriptions.
+  - Set up Grafana dashboards for observability.
+
+TECHNICAL SKILLS
+node.js, react, postgres, k8s, python, typescript, docker, AWS, CI/CD
+Familiar with Terraform, Grafana and Redis.
+
+SOFT SKILLS
+Communication, Mentoring, Code Review
+
+LANGUAGES
+English, Hindi
+
+PROJECTS
+Order service: Kafka, Redis, PostgreSQL on AWS ECS.

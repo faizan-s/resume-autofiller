@@ -165,6 +165,94 @@
     return 'filled';
   }
 
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  // A skill picker's own box is cleared when it commits a skill, so the typed text is not the
+  // evidence. The chip appearing inside the widget is.
+  function chipSeen(el, skill) {
+    const box = el.closest('[role=combobox]');
+    // an input that is itself a combobox: the chips live in its wrapper, not in the input
+    const scope = (box && box !== el ? box : el.parentElement) || el.ownerDocument.body;
+    const want = norm(skill);
+    const re = new RegExp(`(^|[^a-z0-9])${escapeRe(want)}(?![a-z0-9])`, 'i');
+    for (const n of scope.querySelectorAll('[role=option], [role=button], li, span, div, button')) {
+      if (n === el) continue;   // the input's own typed text is not a committed chip
+      const t = clean(n.textContent);
+      if (t && re.test(norm(t))) return true;
+    }
+    return false;
+  }
+
+  // Free-typing pickers (LinkedIn style) commit on Enter, not on an option click.
+  function pressEnter(el) {
+    const w = view(el);
+    for (const t of ['keydown', 'keyup']) {
+      el.dispatchEvent(new w.KeyboardEvent(t, { key: 'Enter', bubbles: true, cancelable: true }));
+    }
+  }
+
+  // One skill at a time: focus, type, click the option the widget renders. If no option ever appears,
+    // the widget is free-typing: press Enter and check the chip landed.
+  function addSkillOne(el, skill, timeoutMs) {
+    if (el.focus) el.focus();
+    nativeSet(el, String(skill));
+    fire(el, 'input');
+    const w = view(el);
+    const hit = optionTarget(el, skill);
+    if (hit) { clickOption(el, hit); return Promise.resolve('filled'); }
+    return new Promise((resolve) => {
+      const mo = new w.MutationObserver(() => {
+        const o = optionTarget(el, skill);
+        if (o) { clearTimeout(timer); mo.disconnect(); resolve(clickOption(el, o)); }
+      });
+      const timer = setTimeout(() => {
+        mo.disconnect();
+        pressEnter(el);
+        resolve(chipSeen(el, skill) ? 'filled' : 'needs-manual');   // the site does not offer this skill
+      }, timeoutMs);
+      mo.observe(w.document.body, { childList: true, subtree: true, attributes: true });
+    });
+  }
+
+  // Fans a skills list out into a skill-picker widget, and counts what landed so a partial fill
+  // reports "needs-verify · 2/3 skills" instead of a blanket "filled".
+  async function applySkills(el, list, ctx = {}) {
+    const timeoutMs = ctx.timeoutMs || 1200;
+    let added = 0;
+    for (const skill of list) {
+      const st = await addSkillOne(el, skill, timeoutMs);
+      if (st === 'filled') added++;
+      nativeSet(el, '');   // clear the box before the next skill
+      fire(el, 'input');
+    }
+    const status = added === list.length ? 'filled' : added ? 'needs-verify' : 'needs-manual';
+    if (ctx.stats) { ctx.stats.added = added; ctx.stats.want = list.length; }
+    return status;
+  }
+
+  // A multi-select list of skills: select every offered option, count what is missing.
+  function applySkillsSelect(el, list, ctx = {}) {
+    let picked = 0;
+    for (const skill of list) {
+      const want = norm(skill);
+      const o = Array.from(el.options).find((x) => norm(x.textContent) === want)
+        || Array.from(el.options).find((x) => want.length > 2 && norm(x.textContent).includes(want));
+      if (!o) continue;
+      if (!o.selected) { o.selected = true; picked++; }
+      else picked++;   // already selected counts as present
+    }
+    fire(el, 'change');
+    const status = picked === list.length ? 'filled' : picked ? 'needs-verify' : 'needs-manual';
+    if (ctx.stats) { ctx.stats.added = picked; ctx.stats.want = list.length; }
+    return status;
+  }
+
+  // The skills fan-out only applies when this field is the skills field AND there is more than one
+  // skill to add; a single skill stays on the normal combobox path.
+  function skillsOf(value, ctx) {
+    return ctx.key === 'skills' && NS.skills ? NS.skills.parse(value) : [];
+  }
+
   function applyContentEditable(el, value) {
     const d = el.ownerDocument;
     const v = String(value);
@@ -196,14 +284,24 @@
       case 'select': return applySelect(field.el, value);
       case 'radio': return applyRadio(field, value);
       case 'checkbox': return applyCheckbox(field.el, value);
-      case 'combobox': return applyCombobox(field.el, value);
+      case 'combobox': {
+        // the skills field always fans out, one skill at a time, so a single skill is verified by the
+        // chip landing too — typed text alone is never counted as a picked skill
+        const list = skillsOf(value, ctx);
+        if (list.length) {
+          if (field.el.tagName === 'SELECT' && field.el.multiple) return applySkillsSelect(field.el, list, ctx);
+          return applySkills(field.el, list, ctx);
+        }
+        return applyCombobox(field.el, value);
+      }
       case 'contenteditable': return applyContentEditable(field.el, value);
       default: return 'needs-manual';
     }
   }
 
   NS.fill = { fillField, applyText, applySelect, applyRadio, applyCheckbox, applyFile, applyDropzone,
-    applyCombobox, applyContentEditable, nativeSet, nativeToggle, bytesOf, fire };
+    applyCombobox, applyContentEditable, applySkills, applySkillsSelect, addSkillOne, chipSeen, skillsOf,
+    nativeSet, nativeToggle, bytesOf, fire };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

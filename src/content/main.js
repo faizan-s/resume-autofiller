@@ -21,9 +21,11 @@
         if (key) toBridge('learn', { host: st.host, fp: proposal.field.fp, key });
       },
       onValue: (proposal, value) => { proposal.value = value; },
-      // fillField returns a status, or a Promise of one for comboboxes.
+      // fillField returns a status, or a Promise of one for comboboxes. ctx.key tells fill.js this is
+      // the skills field, so it fans the list out one skill at a time; ctx.stats lets fill.js write
+      // the added/want counts back onto the proposal for the panel's badge.
       onFill: (proposal) => Promise.resolve(NS.fill.fillField(proposal.field, proposal.value, {
-        file: st.file, eeoOptIn: st.eeoOptIn,
+        file: st.file, eeoOptIn: st.eeoOptIn, key: proposal.key, stats: proposal,
       })),
     });
     if (persist) NS.scan.watch(doc, (d) => refresh(d, false));

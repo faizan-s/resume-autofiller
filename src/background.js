@@ -3,8 +3,9 @@
 // Two realms per frame: the isolated-world bridge owns chrome.*, the MAIN-world modules are pure DOM.
 // MAIN world is what makes DataTransfer file attach and React's value tracker work in the page realm.
 const BRIDGE = ['src/content/bridge.js'];
-const MAIN_FILES = ['src/shared/schema.js', 'src/content/detect.js', 'src/content/match.js',
-  'src/content/fill.js', 'src/content/panel.js', 'src/content/scan.js', 'src/content/main.js'];
+const MAIN_FILES = ['src/shared/schema.js', 'src/shared/skills.js', 'src/content/detect.js',
+  'src/content/match.js', 'src/content/fill.js', 'src/content/panel.js', 'src/content/scan.js',
+  'src/content/main.js'];
 
 async function readState() {
   const s = await chrome.storage.local.get(['profile', 'resumeFile', 'learned', 'eeoOptIn']);

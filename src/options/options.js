@@ -1,4 +1,4 @@
-// Options: import + parse, editable profile, learned-mapping table, wipe.
+// Options: import + parse, the dedicated skills adder, editable profile, learned-mapping table, wipe.
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const EXT_MIME = {
@@ -8,13 +8,46 @@ const EXT_MIME = {
 };
 
 let pendingFile = null;
+let lastResumeText = '';
+let skillsCtl = null;
+
+function skillsCount() {
+  const tags = skillsCtl.tags();
+  $('#skillsCount').textContent = tags.length
+    ? `${tags.length} skills: ${RAF.skills.join(tags)}`
+    : 'No skills added.';
+}
+
+// The dedicated adder: one chip per skill, a search box that adds a single skill at a time from the
+// bundled dictionary, a paste box for comma-separated lists, and "add all from the resume".
+function mountSkills(value) {
+  if (!skillsCtl) skillsCtl = RAF.skills.mount($('#skillsAdder'), value || '', skillsCount);
+  else skillsCtl.set(value || '');
+  skillsCount();
+}
+
+function addSkills(list) {
+  const before = skillsCtl.tags().length;
+  skillsCtl.addMany(list);
+  return skillsCtl.tags().length - before;
+}
+
+function commitSkillsText() {
+  const list = RAF.skills.parse($('#skillsText').value);
+  const added = addSkills(list);
+  $('#skillsText').value = '';
+  $('#msg').textContent = list.length
+    ? `Pasted ${list.length} skills, ${added} new (${skillsCtl.tags().length} chips total).`
+    : 'Nothing to add.';
+}
 
 function renderEditor(profile) {
   const html = [];
   for (const g of RAF.schema.groups) {
     html.push(`<h3>${g}</h3>`);
     for (const f of RAF.schema.fields) {
-      if (f.group !== g || f.derived || f.kind === 'file') continue;
+      // skills live in the dedicated adder, not in a plain text input
+      if (f.group !== g || f.derived || f.kind === 'file' || f.key === 'skills') continue;
       const v = profile[f.key] == null ? '' : String(profile[f.key]);
       html.push(`<label class="fld"><span>${esc(f.label)}${f.blocked ? ' (EEO, opt-in only)' : ''}</span>`
         + `<input data-key="${f.key}" value="${esc(v)}" /></label>`);
@@ -29,6 +62,8 @@ function readEditor() {
     const v = i.value.trim();
     if (v) out[i.dataset.key] = v;
   }
+  const skills = RAF.skills.join(skillsCtl.tags());
+  if (skills) out.skills = skills;
   return out;
 }
 
@@ -56,6 +91,18 @@ async function renderLearned(learned) {
   $('#learned tbody').innerHTML = rows.join('') || '<tr><td colspan="4" class="note">Nothing learned yet.</td></tr>';
 }
 
+$('#skillsText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commitSkillsText(); } });
+$('#skillsText').addEventListener('blur', commitSkillsText);
+
+$('#skillsFromResume').addEventListener('click', () => {
+  if (!lastResumeText) { $('#msg').textContent = 'Import your resume first — the skills come from its text.'; return; }
+  const found = RAF.skills.extract(lastResumeText);
+  const added = addSkills(found);
+  $('#msg').textContent = `${found.length} skills in the resume, ${added} new (${skillsCtl.tags().length} chips total).`;
+});
+
+$('#skillsClear').addEventListener('click', () => { skillsCtl.set([]); $('#msg').textContent = 'Skills cleared.'; });
+
 $('#file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -65,9 +112,13 @@ $('#file').addEventListener('change', async (e) => {
   let text = '';
   try { text = await textOf(file, bytes); } catch (err) { $('#msg').textContent = `Could not read ${file.name}: ${err.message}`; return; }
   const profile = RAF.parse.resume(text);
+  lastResumeText = text;
   renderEditor(profile);
+  mountSkills(profile.skills);
   pendingFile = { name: file.name, mime: EXT_MIME[ext] || file.type || 'application/octet-stream', dataUrl: toDataUrl(bytes, EXT_MIME[ext] || file.type) };
-  $('#msg').textContent = `Parsed ${Object.keys(profile).length} fields. Check every field, then Save.`;
+  const skills = RAF.skills.parse(profile.skills || '').length;
+  $('#msg').textContent = `Parsed ${Object.keys(profile).length} fields, ${skills} skills. `
+    + 'Check every field, then Save. Press "Add all skills from the resume" to pull in skills written inside bullets.';
 });
 
 $('#save').addEventListener('click', async () => {
@@ -92,12 +143,17 @@ $('#wipe').addEventListener('click', async () => {
   if (!confirm('Delete your profile, stored resume file, and all learned mappings?')) return;
   await chrome.storage.local.clear();
   renderEditor({});
+  mountSkills('');
   renderLearned({});
   $('#msg').textContent = 'All local data deleted.';
 });
 
+// mount the adder immediately: the search box, chips, and paste bar must work before storage resolves
+mountSkills('');
+
 chrome.storage.local.get(['profile', 'resumeFile', 'learned']).then((s) => {
   renderEditor(s.profile || {});
+  mountSkills((s.profile || {}).skills);
   renderLearned(s.learned || {});
   if (s.resumeFile) $('#msg').textContent = `Stored resume: ${s.resumeFile.name}`;
 });

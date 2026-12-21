@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Skills picker mock (fixture)</title></head>
+<body>
+<h2>Skills &mdash; LinkedIn/Workday style typeahead (fixture)</h2>
+
+<div class="field">
+  <label for="skills_widget">Skills</label>
+  <!-- a typeahead widget: the input commits one skill at a time, chips pile up inside the widget -->
+  <div role="combobox" aria-expanded="false" aria-controls="skill-list" class="picker">
+    <div id="skill-chips" class="chips"></div>
+    <input role="combobox" id="skills_widget" name="skills_widget" aria-label="Skills"
+           aria-controls="skill-list" placeholder="Type to add a skill" />
+    <ul role="listbox" id="skill-list"></ul>
+  </div>
+</div>
+
+<!-- multi-select variant, common on ATS skill questions -->
+<label for="skills_multi">Skills (pick all that apply)</label>
+<select id="skills_multi" name="skills_multi" multiple size="6">
+  <option>React</option>
+  <option>Go</option>
+  <option>Docker</option>
+  <option>Java</option>
+</select>
+
+<script>
+// A site that only offers a fixed list: React, Go, Docker are on it, Tableau is not, so the fill
+// must report needs-verify with a partial count instead of pretending the whole list landed.
+const OFFERED = ['React', 'Go', 'Docker', 'Java', 'JavaScript', 'Python', 'TypeScript'];
+const input = document.getElementById('skills_widget');
+const list = document.getElementById('skill-list');
+const chips = document.getElementById('skill-chips');
+const picked = [];
+
+function paint(q) {
+  list.textContent = '';
+  if (!q) return;
+  OFFERED.filter((s) => s.toLowerCase().includes(q.toLowerCase()) && !picked.includes(s))
+    .slice(0, 6)
+    .forEach((s) => {
+      const li = document.createElement('li');
+      li.setAttribute('role', 'option');
+      li.textContent = s;
+      li.addEventListener('click', () => {
+        picked.push(s);
+        const span = document.createElement('span');
+        span.className = 'chip';
+        span.textContent = s;
+        chips.appendChild(span);
+        input.value = '';
+        paint('');
+      });
+      list.appendChild(li);
+    });
+}
+
+input.addEventListener('input', () => paint(input.value));
+window.__picked = () => picked.slice();
+</script>
+</body>
+</html>

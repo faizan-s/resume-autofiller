@@ -12,11 +12,23 @@
     .hd b { flex: 1; }
     .note { padding: 8px 12px; color: #555; font-size: 12px; }
     .grp { padding: 8px 12px 2px; font-weight: 700; background: #fafafa; border-bottom: 1px solid #eee; }
-    .row { display: grid; grid-template-columns: 1fr 120px 150px 80px; gap: 6px; padding: 6px 12px;
+    .row { display: grid; grid-template-columns: 1fr 110px 150px 110px; gap: 6px; padding: 6px 12px;
       border-bottom: 1px solid #eee; align-items: center; }
     .row .lab { color: #444; }
     .badge { font-size: 11px; color: #777; }
     .val, .map { border: 1px solid #ccc; border-radius: 4px; padding: 3px; width: 100%; font: 12px system-ui; }
+    .stcell { display: flex; flex-direction: column; gap: 2px; }
+    .skillbox { width: 100%; position: relative; }
+    .raf-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+    .raf-chip { display: inline-flex; align-items: center; gap: 3px; background: #eef2ff; border: 1px solid #cbd5e1;
+      border-radius: 10px; padding: 1px 4px; font-size: 12px; }
+    .raf-x { border: 0; background: none; cursor: pointer; color: #555; font-size: 12px; line-height: 1; padding: 0 2px; }
+    .raf-tag-input { border: 1px solid #ccc; border-radius: 4px; padding: 3px; width: 100%; font: 12px system-ui; }
+    .raf-suggest { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; border: 1px solid #ccc;
+      border-radius: 6px; padding: 4px; background: #fff; }
+    .raf-suggest[hidden] { display: none; }   // display:flex overrides the UA [hidden] rule, so say it outright
+    .raf-suggest button { text-align: left; border: 1px solid #ddd; background: #f7f7f7; border-radius: 4px;
+      padding: 3px 6px; cursor: pointer; font: 12px system-ui; }
     .row[data-status=filled] { background: #eaffea; }
     .row[data-status=needs-verify] { background: #eaf6ff; }
     .row[data-status=needs-manual] { background: #fff6d6; }
@@ -64,8 +76,25 @@
     return Object.keys(c).map((k) => `${c[k]} ${k}`).join(', ');
   }
 
+  // The skills field is a list of single skills, so its row gets the adder widget: chips plus a search
+  // box that picks one skill at a time from the bundled dictionary (and accepts typed free skills).
+  const skillsRow = (p) => p.key === 'skills' && !!NS.skills && p.field.kind !== 'file';
+  const countText = (p) => (p.want > 1 && p.added != null ? `${p.added}/${p.want} skills` : '');
+
+  const setStatus = (panel, p) => {
+    const row = panel.querySelector(`.row[data-fp="${p.field.fp}"]`);
+    if (!row) return;
+    row.dataset.status = p.status;
+    const st = row.querySelector('.st');
+    if (st) st.textContent = p.status;
+    const c = row.querySelector('.count');
+    if (c) c.textContent = countText(p);
+  };
+
   function render(doc, proposals, handlers) {
     const panel = mount(doc);
+    panel.__proposals = proposals;
+    panel.__handlers = handlers;
     const keyList = (handlers.keys || NS.schema.fields).filter((k) => k.kind !== 'file');
 
     const byGroup = new Map();
@@ -78,66 +107,82 @@
       '<div class="hd"><b>Review before filling</b><span class="badge">' + proposals.length
         + ' fields</span><button class="x">Close</button></div>',
       '<div class="note">Nothing fills until you press Fill. Your application is never submitted. '
-        + 'EEO / demographic fields are skipped unless you opted in.</div>',
+        + 'EEO / demographic fields are skipped unless you opted in. Skills rows add skills one at a '
+        + 'time; Fill types them into the site one by one.</div>',
     ];
     for (const [group, rows] of byGroup) {
       html.push('<div class="grp">' + esc(group) + '</div>');
       for (const p of rows) {
         const opts = ['<option value="">— skip —</option>'].concat(keyList.map(
           (k) => `<option value="${k.key}"${k.key === p.key ? ' selected' : ''}>${esc(k.label)}</option>`));
+        const cell = skillsRow(p)
+          ? '<div class="cell skillbox" data-k="value"></div>'
+          : '<input class="val" data-k="value" value="' + esc(p.value) + '" placeholder="(empty)" />';
         html.push(
           `<div class="row" data-fp="${p.field.fp}" data-status="${p.status}">`
           + '<div class="lab">' + esc(p.field.label) + (p.field.required ? ' *' : '')
           + '<div class="badge">' + p.confidence + ' · ' + p.field.kind + '</div></div>'
-          + '<input class="val" data-k="value" value="' + esc(p.value) + '" placeholder="(empty)" />'
+          + cell
           + '<select class="map" data-k="key">' + opts.join('') + '</select>'
-          + '<span class="badge st">' + p.status + '</span></div>');
+          + '<div class="stcell"><span class="badge st">' + p.status + '</span>'
+          + '<span class="badge count">' + countText(p) + '</span></div></div>');
       }
     }
     html.push('<div class="ft"><button class="go">Fill</button><span class="badge left">' + summary(proposals) + '</span></div>');
     panel.innerHTML = html.join('');
 
-    const find = (fp) => proposals.find((p) => p.field.fp === fp);
-    const setStatus = (p) => {
-      const row = panel.querySelector(`.row[data-fp="${p.field.fp}"]`);
-      if (row) { row.dataset.status = p.status; row.querySelector('.st').textContent = p.status; }
-    };
+    for (const p of proposals) {
+      if (!skillsRow(p)) continue;
+      const cell = panel.querySelector(`.row[data-fp="${p.field.fp}"] .skillbox`);
+      p.skills = NS.skills.mount(cell, p.value, (tags) => {
+        p.value = NS.skills.join(tags);
+        if (p.value && (p.status === 'missing' || p.status === 'unmatched')) p.status = 'ready';
+        setStatus(panel, p);
+      });
+    }
+
+    if (!panel.__wired) { wire(panel, doc); panel.__wired = true; }
+    return panel;
+  }
+
+  // Listeners live on the panel element, so they survive every re-render; they read the current
+  // proposals/handlers off the panel instead of closing over one render's copies.
+  function wire(panel, doc) {
+    const find = (fp) => (panel.__proposals || []).find((p) => p.field.fp === fp);
 
     panel.addEventListener('change', (e) => {
+      const h = panel.__handlers;
       const row = e.target.closest('.row');
       const p = row && find(row.dataset.fp);
       if (!p) return;
       if (e.target.dataset.k === 'key') {
         p.key = e.target.value;
         p.status = e.target.value ? 'ready' : 'skip';
-        if (handlers.value) p.value = handlers.value(p);
-        panel.querySelector(`.row[data-fp="${p.field.fp}"] .val`).value = p.value;
-        row.dataset.status = p.status;
-        row.querySelector('.st').textContent = p.status;
-        handlers.onKey(p, e.target.value);
+        if (h.value) p.value = h.value(p);
+        h.onKey(p, e.target.value);
+        // rebuild the row: remapping to skills swaps the text input for the adder widget
+        render(doc, panel.__proposals, h);
       } else if (e.target.dataset.k === 'value') {
         p.value = e.target.value;
-        handlers.onValue(p, e.target.value);
+        h.onValue(p, e.target.value);
       }
     });
 
     panel.addEventListener('click', async (e) => {
+      const h = panel.__handlers;
       const btn = e.target;   // jsdom nulls e.target once dispatch ends; an await below would see null
       if (btn.classList.contains('x')) { unmount(doc); return; }
       if (!btn.classList.contains('go')) return;
       btn.disabled = true;
-      for (const p of proposals.filter((x) => x.status === 'ready')) {
-        p.status = await handlers.onFill(p);   // fillField returns a Promise for comboboxes
-        setStatus(p);
+      for (const p of panel.__proposals.filter((x) => x.status === 'ready')) {
+        p.status = await h.onFill(p);   // fillField returns a Promise for comboboxes
+        setStatus(panel, p);
       }
-      panel.querySelector('.left').textContent = summary(proposals);
+      panel.querySelector('.left').textContent = summary(panel.__proposals);
       btn.disabled = false;
     });
-
-    return panel;
   }
 
-  NS.panel = { render, unmount, mount, summary };
+  NS.panel = { render, unmount, mount, summary, skillsRow };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
-

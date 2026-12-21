@@ -14,13 +14,27 @@
   </section>
 
   <section>
-    <h2>2. Edit the profile</h2>
+    <h2>2. Skills adder</h2>
+    <p class="note">The review panel fills a site's skill picker one skill at a time: it types one skill,
+      picks the dropdown option, clears, and moves to the next. So the order here matters, and every
+      skill needs its own chip.</p>
+    <input id="skillsText" placeholder="Add a skill: type it and press Enter — e.g. &quot;react&quot;. Paste a comma-separated list (react, python, java) and press Enter to add them all." />
+    <div class="skillsbar">
+      <button id="skillsFromResume">Add all skills from the resume</button>
+      <button id="skillsClear">Clear all</button>
+    </div>
+    <div id="skillsAdder"></div>
+    <div class="note" id="skillsCount">No skills added.</div>
+  </section>
+
+  <section>
+    <h2>3. Edit the profile</h2>
     <div id="editor"></div>
     <button id="save">Save profile</button>
   </section>
 
   <section>
-    <h2>3. Learned mappings</h2>
+    <h2>4. Learned mappings</h2>
     <p class="note">When you remap a field in the review panel, it is remembered for that hostname and
       applied before the ontology on later visits.</p>
     <table id="learned"><thead><tr><th>Host</th><th>Field</th><th>Key</th><th></th></tr></thead><tbody></tbody></table>
@@ -29,6 +43,7 @@
 
   <script src="../shared/schema.js"></script>
   <script src="../shared/parse.js"></script>
+  <script src="../shared/skills.js"></script>
   <script src="../lib/pdf.min.js"></script>
   <script src="../lib/mammoth.browser.min.js"></script>
   <script src="options.js"></script>
