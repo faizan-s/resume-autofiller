@@ -32,15 +32,16 @@ async function init() {
   // Prime is now done by the service worker (RA:PREP), which also injects; the popup no longer
   // pushes state straight at the tab.
   $('open').addEventListener('click', async () => {
+    // sidePanel.open() must ride the click gesture, so it runs first — an await before it would drop
+    // the gesture. The panel self-primes via RA:PANEL_HELLO, so the RA:PREP below only adds the
+    // blocked-frame info and primes the overlay-fallback path.
+    if (chrome.sidePanel) await chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
     const out = await chrome.runtime.sendMessage({ type: 'RA:PREP', tabId: tab.id, url: tab.url });
     if (out && out.blocked && out.blocked.length) {
       $('frames').textContent = `Skipped ${out.blocked.length} cross-origin frame(s): fields there need access.`;
       $('grant').classList.remove('hidden');
     }
     if (chrome.sidePanel) {
-      // sidePanel.open() must ride a user gesture, and the gesture does not survive the
-      // sendMessage round trip above — so the popup calls it directly, not the service worker.
-      await chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
       $('frames').textContent = 'Side panel opened. Review, then press Fill.';
     } else {
       // Fallback (no side panel API): the injected overlay in the page.

@@ -60,6 +60,10 @@ async function openOverlay(tabId, url) {
   return out;
 }
 
+// Test seam: the e2e harness drives prepare/openOverlay directly via CDP, because a service worker
+// cannot receive its own chrome.runtime.sendMessage (and no extension page listens for RA:PREP).
+globalThis.__rafTest = { prepare, openOverlay };
+
 async function setBadge(tabId, text) {
   chrome.action.setBadgeText({ tabId, text });
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#2e7d32' });

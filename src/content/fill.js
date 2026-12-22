@@ -1,5 +1,6 @@
-// Fill appliers. Pure DOM, no chrome.* calls. Runs in the page's MAIN world so that DataTransfer,
-// input.files and React's value tracker all live in the page's own realm.
+// Fill appliers. Pure DOM, no chrome.* calls. Injected into BOTH worlds: ISOLATED applies every kind
+// except drop zones (native setters and DataTransfer work there in Chromium); MAIN applies only drop
+// zones, whose page-realm drop handler reads the dataTransfer defined on the page-realm event.
 (() => {
   const NS = (globalThis.RAF ??= {});
 
@@ -96,7 +97,7 @@
     if (typeof w.DataTransfer !== 'function' || typeof w.File !== 'function') return 'needs-manual';
     const dt = new w.DataTransfer();
     dt.items.add(makeFile(w, file));
-    try { el.files = dt.files; } catch (e) { return 'needs-manual'; }   // cross-realm throws; MAIN world avoids it
+    try { el.files = dt.files; } catch (e) { return 'needs-manual'; }   // file inputs apply in ISOLATED on Chromium; catch is the safety net
     fire(el, 'change');
     return el.files.length > 0 ? 'filled' : 'needs-manual';
   }

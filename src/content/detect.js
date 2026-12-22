@@ -1,6 +1,6 @@
 // Detect form fields, including open shadow roots. Pure DOM, no chrome.* calls, so test/run.js can
-// run it under jsdom. Injected into the page's MAIN world (see background.js) — that is what makes
-// DataTransfer-based file attach possible (cross-realm input.files assignment throws).
+// run it under jsdom. Injected into BOTH worlds (see background.js): the ISOLATED copy drives the
+// bridge's scan/match, the MAIN copy backs the executor's field index and the overlay fallback.
 (() => {
   const NS = (globalThis.RAF ??= {});
   if (NS.detect) return;
