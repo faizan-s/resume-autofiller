@@ -30,7 +30,8 @@
     let m = raw.match(/^(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?/);
     if (m) return { year: +m[1], month: m[2] ? +m[2] : null };
     m = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
-    if (m) return { year: +m[3], month: +m[1] };
+    // DD/MM/YYYY when the first part can only be a day (>12); otherwise month-first (MM/DD/YYYY).
+    if (m) return { year: +m[3], month: +m[1] > 12 ? +m[2] : +m[1] };
     m = raw.match(/^(\d{1,2})[-/.](\d{4})/);
     if (m) return { year: +m[2], month: +m[1] };
     m = raw.match(/^([A-Za-z]{3,9})\.?,?\s+(\d{4})/);
@@ -51,9 +52,34 @@
     return y;   // YYYY (and the default)
   }
 
-  // Trim and collapse internal whitespace only; never re-case, so "San Francisco" is untouched.
-  function location(value) {
-    return str(value).replace(/\s+/g, ' ').trim();
+  // "San Francisco, CA 94105" -> { city, state, postalCode }. Best-effort; empty when absent.
+  function splitLocation(value) {
+    const raw = str(value).trim();
+    const out = { city: '', state: '', postalCode: '' };
+    if (!raw) return out;
+    const zip = raw.match(/\b(\d{5})(?:-\d{4})?\b/);
+    if (zip) out.postalCode = zip[1];
+    const parts = raw.split(/,\s*/);
+    if (parts.length >= 2) {
+      out.city = parts[0].trim();
+      const st = parts.slice(1).join(', ').trim();
+      const stM = st.match(/^([A-Za-z]{2})\b/);
+      out.state = stM ? stM[1].toUpperCase() : st;
+    } else {
+      out.city = raw.replace(/,?\s*\d{5}(-\d{4})?$/, '').trim();
+    }
+    return out;
+  }
+
+  // Bare "location" tidies whitespace only; never re-cases, so "San Francisco" is untouched. With a
+  // part (location:city / :state / :postalCode) it pulls that piece out of a combined "City, ST ZIP"
+  // value, so a hand-edited blob still lands the right fragment in each field. Falls back to the
+  // whole value when the part is empty, so a single-value field is never blanked.
+  function location(value, part) {
+    const raw = str(value).replace(/\s+/g, ' ').trim();
+    if (!part) return raw;
+    const s = splitLocation(raw);
+    return s[part] || raw;
   }
 
   // Pull the amount out of text like "$120,000" or "12 LPA". mode 'lpa' reports lakhs per annum,
@@ -94,13 +120,13 @@
     switch (kind) {
       case 'phone': return phone(raw, arg);
       case 'date': return date(raw, arg);
-      case 'location': return location(raw);
+      case 'location': return location(raw, arg);
       case 'comp': return compensation(raw, arg);
       case 'notice': return notice(raw, arg);
       default: return raw;
     }
   }
 
-  NS.format = { hintFor, apply, phone, date, location, compensation, notice };
+  NS.format = { hintFor, apply, phone, date, location, splitLocation, compensation, notice };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();

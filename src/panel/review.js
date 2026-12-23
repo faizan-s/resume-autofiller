@@ -63,6 +63,8 @@
           item: { fp: p.field.fp, value: p.value, key: p.key, kind: p.field.kind } });
         return (out && out.status) || 'needs-manual';
       },
+      // Undo reverts every fill this session; the bridge snapshots prior values before mutating.
+      onUndo: async () => { await send({ type: 'RA:UNDO', tabId }); },
     });
     rendered = true;
   }

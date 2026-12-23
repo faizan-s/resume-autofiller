@@ -54,6 +54,7 @@
     field: { fp: p.field.fp, label: p.field.label, kind: p.field.kind,
       name: p.field.name, required: !!p.field.required },
     value: p.value, key: p.key, status: p.status, confidence: p.confidence, group: p.group,
+    cardIndex: typeof p.cardIndex === 'number' ? p.cardIndex : -1,
     blockedReason: p.blockedReason || '',
   });
 
@@ -187,6 +188,9 @@
         sendResponse({ ok: true });
       } else if (msg.type === 'RA:FILL') {
         sendResponse(await fillOne(msg.item || {}));
+      } else if (msg.type === 'RA:UNDO') {
+        const n = NS.fill && NS.fill.undoAll ? NS.fill.undoAll() : 0;
+        sendResponse({ ok: true, undone: n });
       } else if (msg.type === 'RA:OPEN') {
         rescan();
         startWatch();
@@ -231,6 +235,9 @@
           results: [{ fp: item.fp, status: out.status,
             added: p ? p.added : undefined, want: p ? p.want : undefined }] }, location.origin);
       })();
+    } else if (d[CH] === 'undo-req') {
+      // Overlay-initiated undo (fallback mode): revert fills here, where the snapshots live.
+      if (NS.fill && NS.fill.undoAll) NS.fill.undoAll();
     }
   });
 })();

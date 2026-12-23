@@ -38,6 +38,10 @@
     .ft button { padding: 6px 10px; border: 1px solid #999; background: #eee; border-radius: 6px; cursor: pointer; }
     .ft .go { background: #2e7d32; color: #fff; border-color: #2e7d32; }
     .ft .left { flex: 1; }
+    .ft .undo { background: #fff; }
+    .cards { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-top: 1px solid #eee; background: #fcfcfc; }
+    .cards button { padding: 5px 9px; border: 1px solid #2e7d32; background: #eaffea; color: #2e7d32;
+      border-radius: 6px; cursor: pointer; font: 12px system-ui; }
   `;
 
   const HOST = 'raf-panel-host';
@@ -139,7 +143,22 @@
           + '<span class="badge count">' + countText(p) + '</span></div></div>');
       }
     }
-    html.push('<div class="ft"><button class="go">Fill</button><span class="badge left">' + summary(proposals) + '</span></div>');
+    // Per-card fill: a repeated job/education card gets its own button, so the reviewer fills one
+    // card at a time instead of the global Fill sweeping every card at once.
+    const cardIdxs = [...new Set(proposals.map((p) => p.cardIndex)
+      .filter((i) => typeof i === 'number' && i >= 0))].sort((a, b) => a - b);
+    const cardLabel = (ci) => {
+      const groups = proposals.filter((p) => p.cardIndex === ci).map((p) => p.group);
+      if (groups.length && groups.every((g) => g === 'Work')) return `Fill experience #${ci + 1}`;
+      if (groups.length && groups.every((g) => g === 'Education')) return `Fill education #${ci + 1}`;
+      return `Fill card #${ci + 1}`;
+    };
+    if (cardIdxs.length) {
+      html.push('<div class="cards">' + cardIdxs.map((ci) =>
+        `<button class="card-fill" data-card="${ci}">${esc(cardLabel(ci))}</button>`).join('') + '</div>');
+    }
+    html.push('<div class="ft"><button class="go">Fill</button><button class="undo">Undo fill</button>'
+      + '<span class="badge left">' + summary(proposals) + '</span></div>');
     panel.innerHTML = html.join('');
 
     for (const p of proposals) {
@@ -191,14 +210,33 @@
         }
         return;
       }
-      if (!btn.classList.contains('go')) return;
-      btn.disabled = true;
-      for (const p of panel.__proposals.filter((x) => x.status === 'ready')) {
-        p.status = await h.onFill(p);   // fillField returns a Promise for comboboxes
-        setStatus(panel, p);
+      const fillRows = async (list) => {
+        for (const p of list) {
+          p.status = await h.onFill(p);   // fillField returns a Promise for comboboxes
+          setStatus(panel, p);
+        }
+        const left = panel.querySelector('.left');
+        if (left) left.textContent = summary(panel.__proposals);
+      };
+      if (btn.classList.contains('go')) {
+        btn.disabled = true;
+        await fillRows(panel.__proposals.filter((x) => x.status === 'ready'));
+        btn.disabled = false;
+      } else if (btn.classList.contains('card-fill')) {
+        const ci = Number(btn.dataset.card);
+        btn.disabled = true;
+        await fillRows(panel.__proposals.filter((x) => x.cardIndex === ci && x.status === 'ready'));
+        btn.disabled = false;
+      } else if (btn.classList.contains('undo')) {
+        btn.disabled = true;
+        if (h.onUndo) await h.onUndo();
+        // The DOM is reverted; rows that were filled are no longer filled, so mark them ready again
+        // and re-render so the statuses and summary reflect the revert.
+        for (const p of panel.__proposals) {
+          if (p.status === 'filled') p.status = p.value ? 'ready' : 'skip';
+        }
+        render(doc, panel.__proposals, h);
       }
-      panel.querySelector('.left').textContent = summary(panel.__proposals);
-      btn.disabled = false;
     });
   }
 

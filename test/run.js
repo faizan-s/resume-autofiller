@@ -45,6 +45,7 @@ async function main() {
   const popupJs = fs.readFileSync(SRC('popup/popup.js'), 'utf8');
   ok(/chrome\.sidePanel\.open\(\{\s*tabId/.test(popupJs),
     'popup opens the side panel directly — the click gesture does not survive a runtime hop to the service worker');
+  ok(/origins\.join/.test(popupJs), 'the popup lists each blocked frame origin, not just a count');
   const bg = fs.readFileSync(SRC('background.js'), 'utf8');
   const files = bg.match(/src\/content\/[^']+/g) || [];
   ok(files.length > 0, 'background declares injectable content files');
@@ -52,6 +53,7 @@ async function main() {
   ok(/src\/shared\/skills\.js/.test(bg), 'injection includes shared/skills.js (the fill of a skills field happens in the page realm)');
   ok(/src\/shared\/format\.js/.test(bg), 'injection includes shared/format.js (value normalizers run in both realms)');
   ok(/src\/shared\/jd\.js/.test(bg), 'injection includes shared/jd.js (the ISOLATED bridge extracts the job description)');
+  ok(/RA:UNDO/.test(bg), 'the service worker routes RA:UNDO to the tab bridge (Undo reaches the fills)');
   for (const f of files)
     ok(fs.existsSync(path.join(__dirname, '..', f)), `injected file exists: ${f}`);
 
@@ -291,6 +293,13 @@ async function main() {
   eq(RAF.format.hintFor('graduationYear'), 'date:YYYY', 'graduationYear hint comes from the schema');
   eq(RAF.format.hintFor('phone'), 'phone:us', 'phone hint comes from the schema');
   eq(RAF.format.hintFor('firstName'), 'text', 'firstName hints text, a no-op format');
+  eq(RAF.format.apply('15/07/2016', 'date:MM/YYYY'), '07/2016', 'DD/MM/YYYY is read day-first, not month-first');
+  eq(RAF.format.apply('07/15/2016', 'date:MM/YYYY'), '07/2016', 'MM/DD/YYYY is read month-first');
+  eq(RAF.format.apply('San Francisco, CA 94105', 'location:city'), 'San Francisco', 'location:city pulls the city out of a combined value');
+  eq(RAF.format.apply('San Francisco, CA 94105', 'location:state'), 'CA', 'location:state pulls the state');
+  eq(RAF.format.apply('San Francisco, CA 94105', 'location:postalCode'), '94105', 'location:postalCode pulls the postal code');
+  eq(RAF.format.apply('CA', 'location:state'), 'CA', 'a single-value state falls back to the whole value');
+  eq(RAF.format.hintFor('city'), 'location:city', 'the city hint carries the location part');
 
   console.log('--- matcher (Greenhouse, real profile) ---');
   const proposals = RAF.match.build(fields, p1, {}, 'greenhouse.example.com');
@@ -356,6 +365,19 @@ async function main() {
   eq(rcVal('jt1'), 'Software Engineer', 'card 1 title comes from experience[1]');
   eq(rcVal('jc1'), 'Globex LLC', 'card 1 company comes from experience[1]');
   eq(rcVal('emp'), 'Acme Technologies, Inc.', 'a one-off field keeps the flat currentCompany value');
+
+  console.log('--- per-card fill buttons (fill one repeated card at a time) ---');
+  const cdom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true });
+  const cardPanel = RAF.panel.render(cdom.window.document, rcP, {
+    keys: RAF.schema.fields, onKey: () => {}, onValue: () => {}, onFill: () => 'filled',
+  });
+  const cardBtns = Array.from(cardPanel.querySelectorAll('.card-fill'));
+  eq(cardBtns.length, 2, 'two repeated job cards get two per-card fill buttons');
+  eq(cardBtns.map((b) => b.textContent).join(' | '), 'Fill experience #1 | Fill experience #2',
+    'the buttons are labelled per card, from the card group');
+  eq(cardBtns.map((b) => b.dataset.card).join(','), '0,1', 'each button carries its card index');
+  ok(cardPanel.querySelector('.undo'), 'the footer carries an Undo fill button');
+  RAF.panel.unmount(cdom.window.document);
 
   console.log('--- matcher: guards and learned overrides ---');
   const genderRow = RAF.match.build([{ fp: 'x', kind: 'select', label: 'Gender', name: '', id: '',
@@ -752,6 +774,24 @@ async function main() {
     globalThis.document = null;
   };
   await runOptions();
+
+  console.log('--- undo (snapshot prior value, one click reverts a bad fill) ---');
+  const udom = new JSDOM('<!doctype html><html><body>'
+    + '<label for="u">Alpha</label><input id="u" name="alpha" value="orig" />'
+    + '<label for="s">Beta</label><select id="s" name="beta"><option value="a">A</option><option value="b">B</option></select>'
+    + '</body></html>', { pretendToBeVisual: true });
+  const ufields = RAF.detect.scan(udom.window.document);
+  const uf = ufields.find((f) => f.id === 'u');
+  const sf2 = ufields.find((f) => f.id === 's');
+  eq(RAF.fill.fillField(uf, 'new value', {}), 'filled', 'undo: the text fill lands');
+  eq(uf.el.value, 'new value', 'undo: the new value is in the box');
+  eq(RAF.fill.fillField(sf2, 'B', {}), 'filled', 'undo: the select fill lands');
+  eq(sf2.el.value, 'b', 'undo: the select moved to B');
+  eq(RAF.fill.undoFp(uf.fp), true, 'undoFp reverts the field it was given');
+  eq(uf.el.value, 'orig', 'undo: the text field is back to its prior value');
+  eq(sf2.el.value, 'b', 'undoFp leaves other fields untouched');
+  ok(RAF.fill.undoAll() >= 1, 'undoAll reverts the remaining fills');
+  eq(sf2.el.value, 'a', 'undoAll: the select is back to its prior value');
 
   console.log('--- no network calls anywhere ---');
   const allFiles = [];

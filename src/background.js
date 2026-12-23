@@ -113,7 +113,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse(await openOverlay(msg.tabId, msg.url || (sender.tab && sender.tab.url) || ''));
     } else if (msg.type === 'RA:CLOSE') {
       sendResponse(await chrome.tabs.sendMessage(msg.tabId, { type: 'RA:CLOSE' }));
-    } else if (msg.type === 'RA:PANEL_HELLO' || msg.type === 'RA:EDIT' || msg.type === 'RA:FILL') {
+    } else if (msg.type === 'RA:PANEL_HELLO' || msg.type === 'RA:EDIT' || msg.type === 'RA:FILL' || msg.type === 'RA:UNDO') {
       sendResponse(await toContent(msg.tabId, msg));
     } else {
       sendResponse({ ok: false });

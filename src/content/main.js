@@ -84,6 +84,8 @@
             window.addEventListener('message', onMsg);
           });
         },
+        // Overlay fallback: undo runs in the ISOLATED bridge, where the snapshots live, so route it.
+        onUndo: () => { toBridge('undo-req', {}); },
       });
     } catch (e) {
       const p = NS.panel.render(doc, [], { keys: [], onKey: () => {}, onValue: () => {}, onFill: () => {} });

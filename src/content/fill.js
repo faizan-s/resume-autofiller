@@ -313,6 +313,64 @@
     return { blocked: !!(field.blocked || (p && p.blocked)), hard: !!(p && p.hardBlocked) };
   }
 
+  // Undo: snapshot each target's prior state before a fill mutates it, so one click reverts a bad
+  // fill. Keyed by field fingerprint; file/dropzone fills are not snapshotted (a file input cannot
+  // be un-set without DataTransfer). The panel's Undo button drains the stack via the bridge.
+  const undoStack = new Map();   // fp -> record
+
+  function snapshot(field) {
+    const el = field.el, kind = field.kind;
+    if (kind === 'radio') {
+      const radios = (field.radios && field.radios.length ? field.radios : [el]);
+      return { kind, radios: radios.map((r) => ({ el: r, checked: r.checked })) };
+    }
+    if (kind === 'checkbox') return { kind, el, checked: el.checked };
+    if (kind === 'select') return { kind, el, selectedIndex: el.selectedIndex };
+    if (kind === 'contenteditable') return { kind, el, text: el.textContent };
+    return { kind, el, value: 'value' in el ? el.value : el.textContent };
+  }
+
+  function applyUndo(rec) {
+    const { kind, el } = rec;
+    if (kind === 'radio') {
+      for (const r of rec.radios)
+        if (r.el.checked !== r.checked) { nativeSetChecked(r.el, r.checked); fire(r.el, 'change'); }
+      return;
+    }
+    if (kind === 'checkbox') {
+      if (el.checked !== rec.checked) { nativeSetChecked(el, rec.checked); fire(el, 'change'); }
+      return;
+    }
+    if (kind === 'select') {
+      const opt = el.options[rec.selectedIndex];
+      if (opt && el.selectedIndex !== rec.selectedIndex) { nativeSet(el, opt.value); fire(el, 'input'); fire(el, 'change'); }
+      return;
+    }
+    if (kind === 'contenteditable') {
+      if (el.textContent !== rec.text) { el.textContent = rec.text; fire(el, 'input'); }
+      return;
+    }
+    const cur = 'value' in el ? el.value : el.textContent;
+    if (cur !== rec.value) {
+      if ('value' in el) nativeSet(el, rec.value); else el.textContent = rec.value;
+      fire(el, 'input'); fire(el, 'change');
+    }
+  }
+
+  function undoAll() {
+    let n = 0;
+    for (const rec of undoStack.values()) { try { applyUndo(rec); n++; } catch (e) { /* keep going */ } }
+    undoStack.clear();
+    return n;
+  }
+
+  function undoFp(fp) {
+    const rec = undoStack.get(fp);
+    if (!rec) return false;
+    undoStack.delete(fp);
+    try { applyUndo(rec); return true; } catch (e) { return false; }
+  }
+
   // Returns a status string, or a Promise of one for comboboxes.
   function fillField(field, value, ctx = {}) {
     // The matcher already formatted the proposal; re-apply so a hand-edited value is normalized too.
@@ -326,6 +384,7 @@
       return field.kind === 'file' ? applyFile(field.el, ctx.file) : applyDropzone(field.el, ctx.file);
     }
     if (value === '' || value == null) return 'skip';
+    undoStack.set(field.fp, snapshot(field));   // remember the prior state so Undo can revert this fill
     switch (field.kind) {
       case 'text': case 'textarea': return applyText(field.el, value);
       case 'select': return applySelect(field.el, value);
@@ -348,7 +407,7 @@
 
   NS.fill = { fillField, applyText, applySelect, applyRadio, applyCheckbox, applyFile, applyDropzone,
     applyCombobox, applyContentEditable, applySkills, applySkillsSelect, addSkillOne, chipSeen, skillsOf,
-    pickOption, nativeSet, nativeToggle, bytesOf, fire };
+    pickOption, nativeSet, nativeToggle, bytesOf, fire, undoAll, undoFp };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

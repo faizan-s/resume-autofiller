@@ -38,7 +38,9 @@ async function init() {
     if (chrome.sidePanel) await chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
     const out = await chrome.runtime.sendMessage({ type: 'RA:PREP', tabId: tab.id, url: tab.url });
     if (out && out.blocked && out.blocked.length) {
-      $('frames').textContent = `Skipped ${out.blocked.length} cross-origin frame(s): fields there need access.`;
+      const origins = [...new Set(out.blocked)];
+      $('frames').textContent = `Skipped ${origins.length} frame(s) without access: ${origins.join(', ')}. `
+        + 'Grant access to fill fields inside those application frames.';
       $('grant').classList.remove('hidden');
     }
     if (chrome.sidePanel) {
