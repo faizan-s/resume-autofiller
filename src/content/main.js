@@ -46,13 +46,12 @@
   // A page-realm crash must show on screen, not silently kill the panel.
   function openOverlay(doc, proposals) {
     try {
-      const host = () => { try { return location.hostname; } catch (e) { return ''; } };
       NS.panel.render(doc, proposals || [], {
         keys: NS.schema.fields,
         onKey: (proposal, key) => {
           proposal.key = key;
           proposal.status = key ? 'ready' : 'skip';
-          if (key) toBridge('learn', { host: host(), fp: proposal.field.fp, key });
+          if (key) toBridge('learn', { scope: NS.detect.scopeOf(location.href), fp: proposal.field.fp, key });
         },
         onValue: (proposal, value) => { proposal.value = value; },
         // fillField returns a status, or a Promise of one for comboboxes. ctx.key tells fill.js

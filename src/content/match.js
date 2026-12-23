@@ -128,9 +128,11 @@
     return v == null ? '' : String(v);
   }
 
-  // learned[host][fp] is checked before the ontology, so a remap you make once sticks.
-  function build(fields, profile, learned, host, opts = {}) {
-    const saved = (learned || {})[host] || {};
+  // learned[scope][fp] is checked before the ontology, so a remap you make once sticks. scope is
+  // "host/company" for shared ATS boards (see detect.scopeOf) or a bare host; a host-level entry is
+  // the fallback, so legacy per-host remaps keep working.
+  function build(fields, profile, learned, scope, opts = {}) {
+    const saved = (learned || {})[scope] || (learned || {})[String(scope).split('/')[0]] || {};
     const threshold = opts.threshold || 0.45;
 
     return fields.map((f) => {

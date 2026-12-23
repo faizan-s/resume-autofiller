@@ -35,15 +35,69 @@
 
   <section>
     <h2>4. Learned mappings</h2>
-    <p class="note">When you remap a field in the review panel, it is remembered for that hostname and
-      applied before the ontology on later visits.</p>
-    <table id="learned"><thead><tr><th>Host</th><th>Field</th><th>Key</th><th></th></tr></thead><tbody></tbody></table>
-    <button id="wipe">Wipe all data (profile, resume file, learned mappings)</button>
+    <p class="note">When you remap a field in the review panel, it is remembered for that company on
+      that board (or that whole site, when no company is recognized) and applied before the ontology on
+      later visits — so one employer's correction never leaks to another's.</p>
+    <table id="learned"><thead><tr><th>Site / company</th><th>Field</th><th>Key</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>5. Custom question bank</h2>
+    <p class="note">Answers to the questions ATS forms keep asking (sponsorship, visa, relocation, start
+      date, salary…). The review panel suggests these when a field looks like one of them.</p>
+    <div class="fld"><label>Question</label><input id="qaQuestion" placeholder="e.g. Are you authorized to work in the US?" /></div>
+    <div class="fld"><label>Answer</label><input id="qaAnswer" placeholder="e.g. Yes, no sponsorship needed" /></div>
+    <button id="qaAdd">Add answer</button>
+    <table id="qaBank"><thead><tr><th>Question</th><th>Answer</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>6. Application log</h2>
+    <p class="note">A local record of the applications you submit, so you can track status and avoid
+      double-applying. Nothing is sent anywhere.</p>
+    <div class="fld"><label>Company</label><input id="logCompany" /></div>
+    <div class="fld"><label>Role</label><input id="logRole" /></div>
+    <div class="fld"><label>URL</label><input id="logUrl" /></div>
+    <button id="logAdd">Log application</button>
+    <div class="note" id="logCounts"></div>
+    <table id="logTable"><thead><tr><th>Company</th><th>Role</th><th>Status</th><th>Applied</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>7. Resume versions</h2>
+    <p class="note">Keep several parsed resumes (e.g. a general and a backend-tailored one) and switch
+      between them. Stored locally in IndexedDB.</p>
+    <div class="fld"><label>Version name</label><input id="verName" placeholder="e.g. Backend 2026" /></div>
+    <button id="verSave">Save current resume as a version</button>
+    <table id="verTable"><thead><tr><th>Name</th><th>Saved</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>8. Encrypted backup</h2>
+    <p class="note">Export your profile, learned mappings, question bank and application log as one
+      AES-GCM encrypted file, unlocked by a passphrase. Restore it on another machine. The file never
+      leaves your control.</p>
+    <div class="fld"><label>Passphrase</label><input id="backupPass" type="password" /></div>
+    <div class="skillsbar">
+      <button id="backupExport">Export encrypted backup</button>
+      <button id="backupImport">Restore from backup file</button>
+    </div>
+    <input type="file" id="backupFile" accept=".json" hidden />
+    <div class="note" id="backupMsg"></div>
+  </section>
+
+  <section>
+    <h2>9. Danger zone</h2>
+    <button id="wipe" class="danger">Wipe all data (profile, resume file, learned mappings)</button>
   </section>
 
   <script src="../shared/schema.js"></script>
   <script src="../shared/parse.js"></script>
   <script src="../shared/skills.js"></script>
+  <script src="../shared/qa.js"></script>
+  <script src="../shared/applog.js"></script>
+  <script src="../shared/crypto.js"></script>
+  <script src="../shared/store.js"></script>
   <script src="../lib/pdf.min.js"></script>
   <script src="../lib/mammoth.browser.min.js"></script>
   <script src="options.js"></script>

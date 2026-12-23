@@ -29,6 +29,16 @@ Many ATS skill questions are pickers, not text boxes: a typeahead box where you 
 - **In the panel** — the Skills row is the same widget: chips plus a search box that suggests matching skills one at a time, excluding what is already added.
 - **On Fill** — for a skill picker the fill types one skill, clicks the option the widget renders, clears the box, and moves to the next skill; for a `select[multiple]` skill question it picks each matching option. A skill the site does not offer is counted, not faked: the row shows `needs-verify` with a `3/4 skills` badge, so a partial fill is visible. A typed word in a box that never committed is reported `needs-manual`.
 
+## More from the options page
+
+Beyond the profile and skills, the options page carries four local-only helpers (sections 5–9):
+
+- **Custom question bank** — save answers to the questions ATS forms keep asking (sponsorship, visa, relocation, start date, salary…). The review panel matches a field's label/name against your saved questions (keyword overlap, not exact text) and offers a **use saved answer** button on a match, so a repeated question is one click. Matching is conservative: an ambiguous or unrelated field gets no suggestion.
+- **Application log** — record each application (company, role, URL) with a status (`applied`, `interview`, `offer`, `rejected`, `withdrawn`) so you can track progress and avoid double-applying. Stored in `chrome.storage.local` under `applications`; nothing is sent anywhere.
+- **Resume versions** — keep several parsed resumes (e.g. a general and a backend-tailored one) and switch between them. Stored in IndexedDB (`raf-resumes`) rather than `chrome.storage.local`, because resume text plus profile can exceed the storage quota and versions are a list with per-item delete.
+- **Encrypted backup** — export your profile, learned mappings, question bank, and application log as one **AES-GCM** encrypted file (PBKDF2, 200k iterations, per-export salt and IV), unlocked by a passphrase you choose. Restore it on another machine. The file is saved by you and never leaves your control — it is a local file, not a network call, so the zero-network invariant holds.
+- **Danger zone** — wipe all local data (profile, resume file, learned mappings, question bank, application log) in one click.
+
 ## Installation
 
 1. Open `chrome://extensions` (or `edge://extensions`).
@@ -49,7 +59,7 @@ Notes:
 - **Sensitive fields are hard-blocked and never learned** — passwords, OTP/2FA (`autocomplete="one-time-code"`, names/labels matching `otp`/`code`/`2fa`/`pin`), payment/card fields (`cc-number`, `cc-exp`, `cc-csc`, `card-number`, cvv, IBAN, …), national IDs (SSN, social security, Aadhaar, PAN, passport, national/tax id, ITIN/EIN), and CSS-hidden honeypots (`opacity:0`, `display:none`, offscreen positioning, `aria-hidden`, `tabindex="-1"` on otherwise-visible inputs, `honeypot`/`trap`/`anti-bot`/`do_not_fill` names). The blocklist runs **before matching and before the learn phase**: blocked fields are never proposed for filling and no learned answer is ever stored for them, even after a manual remap. Blocked fields log a console warning with the reason so the list can be tuned.
 - **Skill gap vs the job description** — the panel shows which skills the job description asks for that your resume does not list (and which it already covers). The job description is read from the page's `ld+json` `JobPosting` block (or the main article) in the ISOLATED world and pushed to the panel as plain text; the skill dictionary lives in the panel, so the diff never mixes page content with profile data. Zero network, zero storage.
 - **File uploads and drop zones** get your stored resume attached via `DataTransfer` in the page realm — the only part of the extension that can't run in jsdom, so it's proven separately in `test/spike-browser.html` (see Development).
-- **Learned mappings** — if the extension mis-guesses a field, pick the correct key from the panel's dropdown; that correction is stored per-host and wins on the next visit. Manage or clear them from the options page.
+- **Learned mappings** — if the extension mis-guesses a field, pick the correct key from the panel's dropdown; that correction is stored **per company** (the first subdomain on Workday, the first path segment on Greenhouse/Lever/Ashby) and wins on the next visit, so one employer's correction never leaks to another's on a shared ATS board. Older host-level entries still apply as a fallback. Manage or clear them from the options page.
 
 ## Supported field types
 
@@ -72,6 +82,10 @@ src/
     jd.js                Job-description extraction (ld+json JobPosting / article) + skill-gap diff
     parse.js             Resume text -> profile (names, contact, education, experience)
     skills.js            Skill dictionary, resume skill extraction, and the add-a-skill widget
+    qa.js                Custom question bank: normalize + conservative field matching (panel suggestions)
+    applog.js            Application log: add/setStatus/remove/counts over a status list
+    crypto.js            AES-GCM + PBKDF2 backup encryption/decryption (WebCrypto, local file only)
+    store.js             Resume version store (IndexedDB `raf-resumes`): list/save/remove
   content/
     bridge.js            ISOLATED-world brain: state, scan/match orchestration, SPA watch, nonce
     detect.js            DOM -> field descriptors (labels, kinds, shadow roots, honeypot hints)

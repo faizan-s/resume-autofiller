@@ -18,6 +18,8 @@
     .badge { font-size: 11px; color: #777; }
     .val, .map { border: 1px solid #ccc; border-radius: 4px; padding: 3px; width: 100%; font: 12px system-ui; }
     .stcell { display: flex; flex-direction: column; gap: 2px; }
+    .qa-use { border: 1px solid #2e7d32; background: #eaffea; color: #2e7d32; border-radius: 4px;
+      padding: 2px 6px; cursor: pointer; font: 11px system-ui; }
     .skillbox { width: 100%; position: relative; }
     .raf-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
     .raf-chip { display: inline-flex; align-items: center; gap: 3px; background: #eef2ff; border: 1px solid #cbd5e1;
@@ -94,6 +96,13 @@
   const skillsRow = (p) => p.key === 'skills' && !!NS.skills && p.field.kind !== 'file';
   const countText = (p) => (p.want > 1 && p.added != null ? `${p.added}/${p.want} skills` : '');
 
+  // A saved answer from the custom question bank, when one matches this field's label/name.
+  const qaSuggestion = (p) => {
+    if (!NS.qa || !p || p.status === 'filled') return null;
+    const bank = (p.__qaBank) || [];
+    return NS.qa.matchFor(p.field, bank);
+  };
+
   const setStatus = (panel, p) => {
     const row = panel.querySelector(`.row[data-fp="${p.field.fp}"]`);
     if (!row) return;
@@ -132,6 +141,10 @@
         const cell = skillsRow(p)
           ? '<div class="cell skillbox" data-k="value"></div>'
           : '<input class="val" data-k="value" value="' + esc(p.value) + '" placeholder="(empty)" />';
+        const qa = qaSuggestion(p);
+        const qaBtn = qa
+          ? '<button class="qa-use" data-fp="' + p.field.fp + '" title="' + esc(qa.question) + '">use saved answer</button>'
+          : '';
         html.push(
           `<div class="row" data-fp="${p.field.fp}" data-status="${p.status}">`
           + '<div class="lab">' + esc(p.field.label) + (p.field.required ? ' *' : '')
@@ -140,7 +153,7 @@
           + cell
           + '<select class="map" data-k="key">' + opts.join('') + '</select>'
           + '<div class="stcell"><span class="badge st">' + p.status + '</span>'
-          + '<span class="badge count">' + countText(p) + '</span></div></div>');
+          + '<span class="badge count">' + countText(p) + '</span>' + qaBtn + '</div></div>');
       }
     }
     // Per-card fill: a repeated job/education card gets its own button, so the reviewer fills one
@@ -218,6 +231,17 @@
         const left = panel.querySelector('.left');
         if (left) left.textContent = summary(panel.__proposals);
       };
+      if (btn.classList.contains('qa-use')) {
+        const p = find(btn.dataset.fp);
+        const qa = p && qaSuggestion(p);
+        if (p && qa) {
+          p.value = qa.answer;
+          if (p.status === 'missing' || p.status === 'unmatched') p.status = 'ready';
+          if (h.onValue) h.onValue(p, qa.answer);
+          render(doc, panel.__proposals, h);
+        }
+        return;
+      }
       if (btn.classList.contains('go')) {
         btn.disabled = true;
         await fillRows(panel.__proposals.filter((x) => x.status === 'ready'));

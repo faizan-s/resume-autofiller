@@ -7,18 +7,19 @@
 // dt.files work there in Chromium); MAIN keeps fill.js ONLY for drop zones, whose page-realm drop
 // handlers read the dataTransfer property defined on the page-realm event. MAIN renders the overlay
 // panel as fallback UI and authenticates bridge messages with a per-session nonce.
-const BRIDGE = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/jd.js', 'src/content/detect.js', 'src/content/match.js',
+const BRIDGE = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/jd.js', 'src/shared/qa.js', 'src/content/detect.js', 'src/content/match.js',
   'src/content/fill.js', 'src/content/scan.js', 'src/content/bridge.js'];
 const MAIN_FILES = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/skills.js', 'src/content/detect.js',
   'src/content/fill.js', 'src/content/panel.js', 'src/content/main.js'];
 
 async function readState() {
-  const s = await chrome.storage.local.get(['profile', 'resumeFile', 'learned', 'eeoOptIn']);
+  const s = await chrome.storage.local.get(['profile', 'resumeFile', 'learned', 'eeoOptIn', 'qaBank']);
   return {
     profile: s.profile || {},
     file: s.resumeFile || null,
     learned: s.learned || {},
     eeoOptIn: !!s.eeoOptIn,
+    qaBank: s.qaBank || [],
   };
 }
 
@@ -100,9 +101,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'RA:LEARN') {
       const s = await chrome.storage.local.get(['learned']);
       const learned = s.learned || {};
-      const map = learned[msg.host] || {};
+      const scope = msg.scope || msg.host || '';   // msg.host: legacy senders before company scoping
+      const map = learned[scope] || {};
       map[msg.fp] = msg.key;
-      learned[msg.host] = map;
+      learned[scope] = map;
       await chrome.storage.local.set({ learned });
       sendResponse({ ok: true });
     } else if (msg.type === 'RA:STATE') {

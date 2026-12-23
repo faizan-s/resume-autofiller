@@ -10,6 +10,8 @@ const EXT_MIME = {
 let pendingFile = null;
 let lastResumeText = '';
 let skillsCtl = null;
+let qaBank = [];
+let appLog = [];
 
 function skillsCount() {
   const tags = skillsCtl.tags();
@@ -82,10 +84,10 @@ async function textOf(file, bytes) {
 
 async function renderLearned(learned) {
   const rows = [];
-  for (const host of Object.keys(learned)) {
-    for (const fp of Object.keys(learned[host])) {
-      rows.push(`<tr><td>${esc(host)}</td><td><code>${fp}</code></td><td>${esc(learned[host][fp])}</td>`
-        + `<td><button data-host="${esc(host)}" data-fp="${fp}">remove</button></td></tr>`);
+  for (const scope of Object.keys(learned)) {
+    for (const fp of Object.keys(learned[scope])) {
+      rows.push(`<tr><td>${esc(scope)}</td><td><code>${fp}</code></td><td>${esc(learned[scope][fp])}</td>`
+        + `<td><button data-scope="${esc(scope)}" data-fp="${fp}">remove</button></td></tr>`);
     }
   }
   $('#learned tbody').innerHTML = rows.join('') || '<tr><td colspan="4" class="note">Nothing learned yet.</td></tr>';
@@ -133,8 +135,11 @@ $('#learned').addEventListener('click', async (e) => {
   if (e.target.tagName !== 'BUTTON') return;
   const s = await chrome.storage.local.get(['learned']);
   const learned = s.learned || {};
-  delete learned[e.target.dataset.host][e.target.dataset.fp];
-  if (!Object.keys(learned[e.target.dataset.host]).length) delete learned[e.target.dataset.host];
+  const scope = e.target.dataset.scope;
+  if (learned[scope]) {
+    delete learned[scope][e.target.dataset.fp];
+    if (!Object.keys(learned[scope]).length) delete learned[scope];
+  }
   await chrome.storage.local.set({ learned });
   renderLearned(learned);
 });
@@ -145,15 +150,151 @@ $('#wipe').addEventListener('click', async () => {
   renderEditor({});
   mountSkills('');
   renderLearned({});
+  qaBank = []; renderQa();
+  appLog = []; renderLog();
   $('#msg').textContent = 'All local data deleted.';
+});
+
+// --- 5. Custom question bank -------------------------------------------------------------
+function renderQa() {
+  const rows = qaBank.map((e) => `<tr><td>${esc(e.question)}</td><td>${esc(e.answer)}</td>`
+    + `<td><button data-id="${esc(e.id)}" class="danger">remove</button></td></tr>`);
+  $('#qaBank tbody').innerHTML = rows.join('') || '<tr><td colspan="3" class="note">No saved answers yet.</td></tr>';
+}
+
+$('#qaAdd').addEventListener('click', async () => {
+  const question = $('#qaQuestion').value.trim();
+  const answer = $('#qaAnswer').value.trim();
+  if (!question || !answer) { $('#msg').textContent = 'Both a question and an answer are needed.'; return; }
+  qaBank = RAF.qa.normalize(qaBank.concat([{ question, answer }]));
+  await chrome.storage.local.set({ qaBank });
+  $('#qaQuestion').value = ''; $('#qaAnswer').value = '';
+  renderQa();
+});
+
+$('#qaBank').addEventListener('click', async (e) => {
+  if (e.target.tagName !== 'BUTTON') return;
+  qaBank = qaBank.filter((x) => x.id !== e.target.dataset.id);
+  await chrome.storage.local.set({ qaBank });
+  renderQa();
+});
+
+// --- 6. Application log ------------------------------------------------------------------
+function renderLog() {
+  const rows = appLog.map((r) => `<tr><td>${esc(r.company)}</td><td>${esc(r.role)}</td>`
+    + `<td><select data-id="${esc(r.id)}">${RAF.applog.STATUSES.map((s) => `<option${s === r.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>`
+    + `<td>${new Date(r.appliedAt).toLocaleDateString()}</td>`
+    + `<td><button data-id="${esc(r.id)}" class="danger">remove</button></td></tr>`);
+  $('#logTable tbody').innerHTML = rows.join('') || '<tr><td colspan="5" class="note">No applications logged.</td></tr>';
+  const c = RAF.applog.counts(appLog);
+  $('#logCounts').textContent = c.total ? `${c.total} logged: ${c.applied} applied, ${c.interview} interview, ${c.offer} offer, ${c.rejected} rejected, ${c.withdrawn} withdrawn.` : '';
+}
+
+$('#logAdd').addEventListener('click', async () => {
+  const company = $('#logCompany').value.trim();
+  if (!company) { $('#msg').textContent = 'A company name is needed to log an application.'; return; }
+  appLog = RAF.applog.add(appLog, { company, role: $('#logRole').value, url: $('#logUrl').value });
+  await chrome.storage.local.set({ applications: appLog });
+  $('#logCompany').value = ''; $('#logRole').value = ''; $('#logUrl').value = '';
+  renderLog();
+});
+
+$('#logTable').addEventListener('change', async (e) => {
+  if (e.target.tagName !== 'SELECT') return;
+  appLog = RAF.applog.setStatus(appLog, e.target.dataset.id, e.target.value);
+  await chrome.storage.local.set({ applications: appLog });
+  renderLog();
+});
+
+$('#logTable').addEventListener('click', async (e) => {
+  if (e.target.tagName !== 'BUTTON') return;
+  appLog = RAF.applog.remove(appLog, e.target.dataset.id);
+  await chrome.storage.local.set({ applications: appLog });
+  renderLog();
+});
+
+// --- 7. Resume versions (IndexedDB) ------------------------------------------------------
+async function renderVersions() {
+  let rows = [];
+  try { rows = await RAF.store.list(); } catch (e) { rows = []; }
+  $('#verTable tbody').innerHTML = rows.map((r) => `<tr><td>${esc(r.name)}</td>`
+    + `<td>${new Date(r.savedAt).toLocaleString()}</td>`
+    + `<td><button data-id="${r.id}" data-load="1">load</button> <button data-id="${r.id}" class="danger">delete</button></td></tr>`).join('')
+    || '<tr><td colspan="3" class="note">No saved versions.</td></tr>';
+}
+
+$('#verSave').addEventListener('click', async () => {
+  if (!lastResumeText) { $('#msg').textContent = 'Import a resume first — the version stores its parsed text.'; return; }
+  const name = $('#verName').value.trim() || `Resume ${new Date().toLocaleDateString()}`;
+  await RAF.store.save({ name, text: lastResumeText, profile: readEditor() });
+  $('#verName').value = '';
+  renderVersions();
+  $('#msg').textContent = `Saved version "${name}".`;
+});
+
+$('#verTable').addEventListener('click', async (e) => {
+  if (e.target.tagName !== 'BUTTON') return;
+  const id = Number(e.target.dataset.id);
+  if (e.target.dataset.load) {
+    const rows = await RAF.store.list();
+    const row = rows.find((r) => r.id === id);
+    if (!row) return;
+    lastResumeText = row.text;
+    renderEditor(row.profile || {});
+    mountSkills((row.profile || {}).skills);
+    $('#msg').textContent = `Loaded version "${row.name}".`;
+  } else {
+    await RAF.store.remove(id);
+    renderVersions();
+  }
+});
+
+// --- 8. Encrypted backup -----------------------------------------------------------------
+$('#backupExport').addEventListener('click', async () => {
+  const pass = $('#backupPass').value;
+  if (!pass) { $('#backupMsg').textContent = 'Choose a passphrase first.'; return; }
+  const s = await chrome.storage.local.get(['profile', 'learned', 'qaBank', 'applications']);
+  const blob = await RAF.crypto.encrypt({ profile: s.profile || {}, learned: s.learned || {}, qaBank: s.qaBank || [], applications: s.applications || [] }, pass);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(blob, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = 'resume-autofill-backup.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  $('#backupMsg').textContent = 'Encrypted backup downloaded.';
+});
+
+$('#backupImport').addEventListener('click', () => $('#backupFile').click());
+
+$('#backupFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const pass = $('#backupPass').value;
+  if (!pass) { $('#backupMsg').textContent = 'Enter the passphrase the backup was encrypted with.'; return; }
+  try {
+    const blob = JSON.parse(await file.text());
+    const data = await RAF.crypto.decrypt(blob, pass);
+    await chrome.storage.local.set({ profile: data.profile || {}, learned: data.learned || {}, qaBank: data.qaBank || [], applications: data.applications || [] });
+    qaBank = RAF.qa.normalize(data.qaBank || []);
+    appLog = data.applications || [];
+    renderEditor(data.profile || {});
+    mountSkills((data.profile || {}).skills);
+    renderLearned(data.learned || {});
+    renderQa(); renderLog();
+    $('#backupMsg').textContent = 'Backup restored.';
+  } catch (err) {
+    $('#backupMsg').textContent = `Restore failed: ${err.message} (wrong passphrase or corrupt file?)`;
+  }
+  e.target.value = '';
 });
 
 // mount the adder immediately: the search box, chips, and paste bar must work before storage resolves
 mountSkills('');
 
-chrome.storage.local.get(['profile', 'resumeFile', 'learned']).then((s) => {
+chrome.storage.local.get(['profile', 'resumeFile', 'learned', 'qaBank', 'applications']).then((s) => {
   renderEditor(s.profile || {});
   mountSkills((s.profile || {}).skills);
   renderLearned(s.learned || {});
+  qaBank = RAF.qa.normalize(s.qaBank || []); renderQa();
+  appLog = s.applications || []; renderLog();
+  renderVersions();
   if (s.resumeFile) $('#msg').textContent = `Stored resume: ${s.resumeFile.name}`;
 });

@@ -22,3 +22,14 @@ button.danger { background: #f6d6d6; border-color: #c99; }
 .raf-suggest[hidden] { display: none; }   // display:flex overrides the UA [hidden] rule, so say it outright
 .raf-suggest button { text-align: left; border: 1px solid #ddd; background: #f7f7f7; border-radius: 6px;
   padding: 4px 8px; cursor: pointer; }
+.qa-row, .applog-row, .version-row { display: flex; align-items: center; gap: 8px; padding: 5px 0;
+  border-bottom: 1px solid #eee; font-size: 13px; }
+.qa-row .q { flex: 1; font-weight: 600; }
+.qa-row .a { flex: 2; color: #444; }
+.applog-row .co { flex: 1; font-weight: 600; }
+.applog-row .role { flex: 2; color: #444; }
+.applog-row select { border: 1px solid #ccc; border-radius: 4px; padding: 3px; font: 12px system-ui; }
+.version-row .vname { flex: 1; }
+.version-row .vmeta { color: #777; font-size: 12px; }
+.danger-zone { border: 1px solid #c99; border-radius: 8px; padding: 10px; background: #fff5f5; margin-top: 8px; }
+.danger-zone h2 { color: #a33; margin-top: 0; }

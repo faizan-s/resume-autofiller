@@ -23,6 +23,24 @@
     return (h >>> 0).toString(36);
   }
 
+  // Company scope for learned mappings. Shared ATS hosts serve many employers, so a remap learned on
+  // one company's form must not leak to another's. Workday puts the company in the first subdomain
+  // (acme.wd12.myworkdayjobs.com); Greenhouse/Lever/Ashby put it in the first path segment. Returns
+  // "host/slug" when a company is recognized, else the bare host (site-level scope).
+  function scopeOf(url) {
+    let host, path;
+    try { const u = new URL(url); host = u.hostname; path = u.pathname; } catch (e) { return ''; }
+    if (/\.myworkdayjobs\.com$|\.myworkday\.com$/.test(host)) {
+      const parts = host.split('.');
+      return parts.length >= 3 && parts[0] ? `${host}/${parts[0]}` : host;
+    }
+    if (/\.greenhouse\.io$|\.lever\.co$|\.ashbyhq\.com$/.test(host)) {
+      const seg = path.split('/').filter(Boolean)[0] || '';
+      return seg ? `${host}/${seg}` : host;
+    }
+    return host;
+  }
+
   function visible(el) {
     // shortcut: jsdom has no layout, so getClientRects() is always empty and computed style is the
     // only usable signal. Chrome reaches the same verdict from display/visibility alone.
@@ -251,7 +269,7 @@
     return out;
   }
 
-  NS.detect = { scan, visible, styleHidden, hash, labelOf, describe, norm, clean, cardIndexOf };
+  NS.detect = { scan, visible, styleHidden, hash, scopeOf, labelOf, describe, norm, clean, cardIndexOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

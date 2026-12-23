@@ -43,6 +43,9 @@
   const pending = new Map();  // reqId -> resolve, for drop-zone fills awaiting MAIN's result
 
   const host = () => { try { return location.hostname; } catch (e) { return ''; } };
+  // Learned mappings are scoped to the company, not just the host: shared ATS boards serve many
+  // employers, so a remap learned on one company's form must not leak to another's.
+  const scope = () => { try { return (NS.detect && NS.detect.scopeOf ? NS.detect.scopeOf(location.href) : '') || host(); } catch (e) { return host(); } };
   const uuid = () => (globalThis.crypto && crypto.randomUUID)
     ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
   // Session nonce: lives in this closure only — never placed on globalThis, so page scripts
@@ -50,19 +53,23 @@
   const NONCE = uuid();
 
   // Only display data crosses to the UI: no profile objects, no DOM refs, no radios/el.
+  // The question bank is saved answers (not profile data), so it may cross so the panel can suggest them.
   const serialize = (p) => ({
     field: { fp: p.field.fp, label: p.field.label, kind: p.field.kind,
       name: p.field.name, required: !!p.field.required },
     value: p.value, key: p.key, status: p.status, confidence: p.confidence, group: p.group,
     cardIndex: typeof p.cardIndex === 'number' ? p.cardIndex : -1,
     blockedReason: p.blockedReason || '',
+    __qaBank: p.__qaBank || [],
   });
 
   function rescan() {
     if (!state) return;
     proposals = NS.match.build(NS.detect.scan(document), state.profile || {}, state.learned || {},
-      state.host || host(), { file: state.file, eeoOptIn: state.eeoOptIn });
+      scope(), { file: state.file, eeoOptIn: state.eeoOptIn });
+    const bank = state.qaBank || [];
     for (const p of proposals) {
+      p.__qaBank = bank;   // the panel matches saved answers against this bank
       const e = edits.get(p.field.fp);
       if (e) {
         if (e.key !== undefined) p.key = e.key;
@@ -178,7 +185,7 @@
           if (msg.key) {
             edits.set(p.field.fp, { ...(edits.get(p.field.fp) || {}), key: msg.key });
             // P0-3 will screen the learned answer against the sensitive-field blocklist first.
-            chrome.runtime.sendMessage({ type: 'RA:LEARN', host: host(), fp: p.field.fp, key: msg.key }).catch(() => {});
+            chrome.runtime.sendMessage({ type: 'RA:LEARN', scope: scope(), fp: p.field.fp, key: msg.key }).catch(() => {});
           }
         }
         if (msg.value !== undefined) {
@@ -223,7 +230,7 @@
       const done = pending.get(d.reqId);
       if (done) { pending.delete(d.reqId); done(d.results); }
     } else if (d[CH] === 'learn') {
-      chrome.runtime.sendMessage({ type: 'RA:LEARN', host: d.host, fp: d.fp, key: d.key }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'RA:LEARN', scope: d.scope, fp: d.fp, key: d.key }).catch(() => {});
     } else if (d[CH] === 'fill-req') {
       // Overlay-initiated fill (fallback mode): run it here and answer MAIN so its row updates.
       (async () => {

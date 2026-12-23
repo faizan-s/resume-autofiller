@@ -25,6 +25,10 @@ require(SRC('shared/parse.js'));
 require(SRC('shared/skills.js'));
 require(SRC('shared/jd.js'));
 require(SRC('shared/format.js'));
+require(SRC('shared/qa.js'));
+require(SRC('shared/applog.js'));
+require(SRC('shared/crypto.js'));
+require(SRC('shared/store.js'));
 require(SRC('content/detect.js'));
 require(SRC('content/match.js'));
 require(SRC('content/fill.js'));
@@ -146,11 +150,11 @@ async function main() {
   }));
   ok(!JSON.stringify(posted.slice(-3)).includes('forged'), 'a learn message without the nonce is dropped');
   w3.dispatchEvent(new w3.MessageEvent('message', {
-    data: { 'raf-bridge': 'learn', from: 'raf-main', nonce: nonceMsg.nonce, host: 'greenhouse.example.com', fp: 'abc', key: 'city' },
+    data: { 'raf-bridge': 'learn', from: 'raf-main', nonce: nonceMsg.nonce, scope: 'greenhouse.example.com', fp: 'abc', key: 'city' },
     source: w3,
   }));
   eq(JSON.stringify(posted[posted.length - 1]),
-    JSON.stringify({ type: 'RA:LEARN', host: 'greenhouse.example.com', fp: 'abc', key: 'city' }),
+    JSON.stringify({ type: 'RA:LEARN', scope: 'greenhouse.example.com', fp: 'abc', key: 'city' }),
     'a learned remap with the matching nonce travels out through the bridge');
   delete globalThis.chrome; delete globalThis.window; delete globalThis.location; delete globalThis.document;
 
@@ -390,6 +394,25 @@ async function main() {
   const second = RAF.match.build(fields, p1, learned, 'greenhouse.example.com');
   eq(second.find((p) => p.source === 'learned').key, 'middleName', 'learned override wins over ontology');
   eq(second.find((p) => p.source === 'learned').confidence, 'learned', 'confidence reported as learned');
+
+  console.log('--- company-scoped learned mappings (shared ATS boards do not leak across employers) ---');
+  eq(RAF.detect.scopeOf('https://boards.greenhouse.io/acme/jobs/1'), 'boards.greenhouse.io/acme', 'greenhouse: company is the first path segment');
+  eq(RAF.detect.scopeOf('https://jobs.lever.co/acme/5t5'), 'jobs.lever.co/acme', 'lever: company is the first path segment');
+  eq(RAF.detect.scopeOf('https://jobs.ashbyhq.com/acme/123'), 'jobs.ashbyhq.com/acme', 'ashby: company is the first path segment');
+  eq(RAF.detect.scopeOf('https://acme.wd12.myworkdayjobs.com/careers'), 'acme.wd12.myworkdayjobs.com/acme', 'workday: company is the first subdomain');
+  eq(RAF.detect.scopeOf('https://example.com/job'), 'example.com', 'a non-ATS host scopes to the bare host');
+  // Two employers on one shared board get separate learned maps: a remap for one never applies to the other.
+  const ghFields2 = RAF.detect.scan(fixture('greenhouse_mock.html').window.document);
+  const fpFirst = ghFields2.find((f) => f.name === 'first_name').fp;
+  const scoped = { 'boards.greenhouse.io/acme': { [fpFirst]: 'middleName' }, 'boards.greenhouse.io/globex': {} };
+  eq(RAF.match.build(ghFields2, p1, scoped, 'boards.greenhouse.io/acme').find((p) => p.field.name === 'first_name').key,
+    'middleName', 'company A learns first_name -> middleName');
+  eq(RAF.match.build(ghFields2, p1, scoped, 'boards.greenhouse.io/globex').find((p) => p.field.name === 'first_name').key,
+    'firstName', 'company B on the same board is NOT affected by company A\'s remap');
+  // A host-level entry (legacy, pre-scoping) still applies when no company-scoped entry exists.
+  const legacy = { 'boards.greenhouse.io': { [fpFirst]: 'lastName' } };
+  eq(RAF.match.build(ghFields2, p1, legacy, 'boards.greenhouse.io/acme').find((p) => p.field.name === 'first_name').key,
+    'lastName', 'a host-level legacy remap still applies as the fallback');
 
   console.log('--- P0-3 sensitive-field blocklist (never filled, never learned) ---');
   const ghP = RAF.match.build(fields, p1, {}, 'greenhouse.example.com');
@@ -651,6 +674,23 @@ async function main() {
   eq(skillsRow2.querySelector('.count').textContent, '7/8 skills', 'the row shows how many skills landed after Fill');
   eq(skillsRow2.querySelector('.st').textContent, 'needs-verify', 'the status string stays clean, the count lives in its own badge');
 
+  // A saved answer from the question bank surfaces as a suggestion on a matching unmatched field.
+  const qaBank = RAF.qa.normalize([{ question: 'Are you willing to relocate?', answer: 'Yes' }]);
+  const qaProp = {
+    field: { fp: 'qa-relocate', label: 'Willing to relocate?', kind: 'text', name: 'relocate', required: false },
+    value: '', key: '', status: 'unmatched', confidence: 'low', group: 'other', cardIndex: -1,
+    __qaBank: qaBank,
+  };
+  RAF.panel.render(d, [qaProp], { keys: RAF.schema.fields, onKey: () => {}, onValue: () => {}, onFill: () => 'filled' });
+  const qaRow = panel.querySelector('.row[data-fp="qa-relocate"]');
+  const qaBtn = qaRow && qaRow.querySelector('.qa-use');
+  ok(qaBtn, 'a field matching a saved question gets a "use saved answer" button');
+  if (qaBtn) {
+    qaBtn.dispatchEvent(new (shadow.ownerDocument.defaultView).MouseEvent('click', { bubbles: true }));
+    eq(qaProp.value, 'Yes', 'clicking the suggestion fills the saved answer into the proposal');
+    eq(qaProp.status, 'ready', 'the suggestion moves the row to ready so Fill can apply it');
+  }
+
   RAF.panel.unmount(d);
   eq(d.getElementById('raf-panel-host'), null, 'panel unmounts cleanly');
 
@@ -741,6 +781,10 @@ async function main() {
     eval(fs.readFileSync(SRC('shared/schema.js'), 'utf8'));
     eval(fs.readFileSync(SRC('shared/parse.js'), 'utf8'));
     eval(fs.readFileSync(SRC('shared/skills.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('shared/qa.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('shared/applog.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('shared/crypto.js'), 'utf8'));
+    eval(fs.readFileSync(SRC('shared/store.js'), 'utf8'));
     eval(fs.readFileSync(SRC('options/options.js'), 'utf8'));
     const od = ow.window.document;
     const ochip = (c) => c.textContent.replace(/\u00d7/g, '').trim();
@@ -774,6 +818,48 @@ async function main() {
     globalThis.document = null;
   };
   await runOptions();
+
+  console.log('--- custom question bank (saved answers, matched to fields) ---');
+  const bank = RAF.qa.normalize([
+    { question: 'Are you authorized to work in the US?', answer: 'Yes, no sponsorship needed' },
+    { question: 'Do you require visa sponsorship?', answer: 'No' },
+    { question: 'Are you willing to relocate?', answer: 'Yes' },
+  ]);
+  eq(bank.length, 3, 'the bank normalizes to three entries');
+  eq(RAF.qa.matchFor({ label: 'Authorized to work in the US?', name: 'work_auth' }, bank).answer,
+    'Yes, no sponsorship needed', 'a field about work authorization matches the saved answer');
+  eq(RAF.qa.matchFor({ label: 'Visa sponsorship required?', name: 'sponsor' }, bank).answer,
+    'No', 'a field about sponsorship matches its own saved answer');
+  eq(RAF.qa.matchFor({ label: 'Favorite color', name: 'color' }, bank), null,
+    'an unrelated field gets no suggestion');
+  eq(RAF.qa.suggest('visa', bank).length >= 1, true, 'suggest() finds bank entries by topic');
+  eq(RAF.qa.normalize([{ question: '', answer: 'x' }]).length, 0, 'an entry without a question is dropped');
+
+  console.log('--- application log (track status, avoid double-applying) ---');
+  let log = RAF.applog.add([], { company: 'Acme', role: 'Engineer', url: 'https://acme.com' });
+  eq(log.length, 1, 'add() appends one application');
+  eq(log[0].status, 'applied', 'a new application starts as applied');
+  log = RAF.applog.setStatus(log, log[0].id, 'interview');
+  eq(log[0].status, 'interview', 'setStatus moves an application to interview');
+  eq(RAF.applog.counts(log).interview, 1, 'counts() tallies the interview status');
+  eq(RAF.applog.setStatus(log, log[0].id, 'bogus')[0].status, 'interview', 'an unknown status is ignored');
+  log = RAF.applog.remove(log, log[0].id);
+  eq(log.length, 0, 'remove() drops the application');
+
+  console.log('--- encrypted backup (AES-GCM round-trip, wrong passphrase fails) ---');
+  const payload = { profile: { firstName: 'Faizan' }, qaBank: bank };
+  const blob = await RAF.crypto.encrypt(payload, 'correct horse');
+  ok(blob.data && blob.salt && blob.iv, 'encrypt produces salt, iv and ciphertext');
+  const decrypted = await RAF.crypto.decrypt(blob, 'correct horse');
+  eq(decrypted.profile.firstName, 'Faizan', 'decrypt with the right passphrase returns the profile');
+  let threw = false;
+  try { await RAF.crypto.decrypt(blob, 'wrong pass'); } catch (e) { threw = true; }
+  ok(threw, 'decrypt with the wrong passphrase throws (AES-GCM auth fails)');
+
+  console.log('--- resume version store (pure list logic; IndexedDB is exercised in the browser) ---');
+  ok(typeof RAF.store.list === 'function' && typeof RAF.store.save === 'function' && typeof RAF.store.remove === 'function',
+    'the store exposes list/save/remove');
+  eq(RAF.store.DB_NAME, 'raf-resumes', 'the store uses a dedicated IndexedDB database');
 
   console.log('--- undo (snapshot prior value, one click reverts a bad fill) ---');
   const udom = new JSDOM('<!doctype html><html><body>'
