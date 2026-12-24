@@ -44,6 +44,8 @@
     .cards { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-top: 1px solid #eee; background: #fcfcfc; }
     .cards button { padding: 5px 9px; border: 1px solid #2e7d32; background: #eaffea; color: #2e7d32;
       border-radius: 6px; cursor: pointer; font: 12px system-ui; }
+    .verpicker { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #eee; background: #fcfcfc; }
+    .verpicker .ver-select { flex: 1; border: 1px solid #ccc; border-radius: 4px; padding: 3px; font: 12px system-ui; }
   `;
 
   const HOST = 'raf-panel-host';
@@ -133,6 +135,15 @@
         + 'EEO / demographic fields are skipped unless you opted in. Skills rows add skills one at a '
         + 'time; Fill types them into the site one by one.</div>',
     ];
+    // Version picker: switch the active resume when several versions are saved. Metadata only
+    // ({id, name, hasFile}); no resume text or file bytes ever reach this UI.
+    const versions = handlers.versions || [];
+    if (versions.length && handlers.onLoadVersion) {
+      html.push('<div class="verpicker"><span class="badge">Resume version</span>'
+        + '<select class="ver-select"><option value="">— switch resume —</option>'
+        + versions.map((v) => `<option value="${v.id}">${esc(v.name)}${v.hasFile ? ' (file)' : ''}</option>`).join('')
+        + '</select></div>');
+    }
     for (const [group, rows] of byGroup) {
       html.push('<div class="grp">' + esc(group) + '</div>');
       for (const p of rows) {
@@ -195,6 +206,11 @@
 
     panel.addEventListener('change', (e) => {
       const h = panel.__handlers;
+      if (e.target.classList.contains('ver-select')) {
+        const id = Number(e.target.value);
+        if (id && h.onLoadVersion) h.onLoadVersion(id);
+        return;
+      }
       const row = e.target.closest('.row');
       const p = row && find(row.dataset.fp);
       if (!p) return;

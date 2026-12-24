@@ -61,6 +61,19 @@ async function main() {
   for (const f of files)
     ok(fs.existsSync(path.join(__dirname, '..', f)), `injected file exists: ${f}`);
 
+  console.log('--- Firefox MV2 build (manifest transform) ---');
+  const { buildManifest } = require(path.join(__dirname, '..', 'scripts', 'build-firefox.js'));
+  const ff = buildManifest(mf);
+  eq(ff.manifest_version, 2, 'the Firefox build emits an MV2 manifest');
+  ok(!ff.permissions.includes('sidePanel'), 'the Firefox build drops the Chrome-only sidePanel permission');
+  ok(ff.browser_action && ff.browser_action.default_popup === mf.action.default_popup, 'action becomes browser_action with the same popup');
+  ok(!ff.side_panel && !ff.minimum_chrome_version, 'side_panel and minimum_chrome_version are dropped');
+  eq(ff.background.scripts[0], 'src/background.js', 'the service worker becomes a background script');
+  eq(typeof ff.content_security_policy, 'string', 'MV2 CSP is a string, not the MV3 object');
+  ok(ff.browser_specific_settings && ff.browser_specific_settings.gecko && ff.browser_specific_settings.gecko.id,
+    'a gecko id is set for Firefox');
+  ok(ff.permissions.includes('http://localhost/*'), 'host_permissions are merged into permissions for MV2');
+
   console.log('--- realm split (isolated bridge + pure MAIN-world modules) ---');
   ok(fs.existsSync(path.join(__dirname, 'spike-browser.html')),
     'browser spike page exists (the DataTransfer path is proven there, not in jsdom)');
@@ -185,10 +198,18 @@ async function main() {
   const g1 = RAF.jd.gap('We need React, Kubernetes, Terraform and Docker.', 'React, Python');
   eq(JSON.stringify(g1.matched), '["React"]', 'gap: skills the resume already has are matched');
   eq(JSON.stringify(g1.missing), '["Kubernetes","Terraform","Docker"]', 'gap: skills the resume lacks are missing, longest-first');
+  eq(g1.coverage, 0.25, 'gap: coverage is the matched fraction of JD skills');
+  eq(g1.verdict, 'partial', 'gap: 25% coverage is a partial match');
   const g2 = RAF.jd.gap('', 'React');
-  eq(JSON.stringify(g2), '{"matched":[],"missing":[]}', 'gap: empty JD text yields empty lists');
+  eq(JSON.stringify(g2), '{"matched":[],"missing":[],"coverage":0,"verdict":"none"}', 'gap: empty JD text yields empty lists and a none verdict');
   const g3 = RAF.jd.gap('kubernetes, KUBERNETES and k8s', 'Kubernetes');
   eq(JSON.stringify(g3.matched), '["Kubernetes"]', 'gap: matching is case-insensitive and dedupes');
+  eq(g3.coverage, 1, 'gap: full coverage is 1');
+  eq(g3.verdict, 'strong', 'gap: full coverage is a strong match');
+  const g4 = RAF.jd.gap('React and Kubernetes', 'React');
+  eq(g4.verdict, 'good', 'gap: half coverage is a good match');
+  const g5 = RAF.jd.gap('Kubernetes', 'React');
+  eq(g5.verdict, 'gap', 'gap: zero coverage with a non-empty JD is a skill gap');
 
   console.log('--- parser (single-column txt) ---');
   const p1 = RAF.parse.resume(fs.readFileSync(FIX('resume.txt'), 'utf8'));
@@ -814,6 +835,34 @@ async function main() {
       'Save writes the chips back into the profile as single skills');
     ok(!Array.from(od.querySelectorAll('#editor input')).some((i) => i.dataset.key === 'skills'),
       'skills are edited in the adder, not as one text blob in the profile editor');
+    // prepopulated dropdowns: presets plus one Custom free-text choice
+    ok(RAF.schema.byKey.gender.options.includes('Male'), 'gender carries the common presets');
+    ok(RAF.schema.byKey.country.options.includes('India'), 'country carries the common presets');
+    ok(RAF.schema.byKey.nationalOrigin.options.includes('Indian'), 'national origin carries the common presets');
+    ok(RAF.schema.byKey.pronouns.options.includes('they/them'), 'pronouns carry the common presets');
+    ok(RAF.schema.byKey.noticePeriod.options.includes('1 month'), 'notice period carries the common presets');
+    const gsel = od.querySelector('#editor select[data-key="gender"]');
+    ok(gsel && Array.from(gsel.options).some((o) => o.textContent === 'Custom…'),
+      'a categorical field renders a dropdown ending in a Custom choice');
+    const gbox = gsel.closest('.fld').querySelector('input[data-custom-key]');
+    ok(gbox && gbox.hidden, 'the custom box stays hidden while nothing custom is chosen');
+    const csel = od.querySelector('#editor select[data-key="country"]');
+    csel.value = 'India';
+    od.querySelector('#save').click();
+    await sleep(0);
+    eq(saved[1].profile.country, 'India', 'a preset choice is saved as its value');
+    gsel.value = '__custom__';
+    gsel.dispatchEvent(new ow.window.Event('change', { bubbles: true }));
+    ok(!gbox.hidden, 'choosing Custom reveals the free-text box');
+    gbox.value = 'Ze/Zir';
+    od.querySelector('#save').click();
+    await sleep(0);
+    eq(saved[2].profile.gender, 'Ze/Zir', 'the typed custom value is saved, never the sentinel');
+    renderEditor({ gender: 'Ze/Zir' });
+    const back = od.querySelector('#editor select[data-key="gender"]');
+    const backBox = back.closest('.fld').querySelector('input[data-custom-key]');
+    eq(back.value, '__custom__', 'a stored value outside the presets reopens as Custom');
+    eq(backBox.value, 'Ze/Zir', 'and keeps its text, so a parsed value is never lost');
     globalThis.window = null;
     globalThis.document = null;
   };
@@ -859,7 +908,28 @@ async function main() {
   console.log('--- resume version store (pure list logic; IndexedDB is exercised in the browser) ---');
   ok(typeof RAF.store.list === 'function' && typeof RAF.store.save === 'function' && typeof RAF.store.remove === 'function',
     'the store exposes list/save/remove');
+  ok(typeof RAF.store.get === 'function' && typeof RAF.store.listMeta === 'function',
+    'the store exposes get/listMeta for the version picker');
   eq(RAF.store.DB_NAME, 'raf-resumes', 'the store uses a dedicated IndexedDB database');
+
+  console.log('--- resume version picker (full local switch) ---');
+  const bgSrc = fs.readFileSync(SRC('background.js'), 'utf8');
+  ok(/importScripts\(chrome\.runtime\.getURL\('src\/shared\/store\.js'\)\)/.test(bgSrc),
+    'the service worker imports the version store (IndexedDB access)');
+  ok(/RA:LOAD_VERSION/.test(bgSrc), 'the service worker handles RA:LOAD_VERSION');
+  ok(/resumeFile:\s*row\.file/.test(bgSrc), 'RA:LOAD_VERSION swaps the active resume file with the version\'s');
+  ok(/listMeta/.test(bgSrc), 'readState returns version metadata for the panel');
+  ok(/ver-select/.test(fs.readFileSync(SRC('content/panel.js'), 'utf8'))
+    && /onLoadVersion/.test(fs.readFileSync(SRC('content/panel.js'), 'utf8')),
+    'the renderer draws a version dropdown wired to onLoadVersion');
+  ok(/RA:LOAD_VERSION/.test(fs.readFileSync(SRC('panel/review.js'), 'utf8')),
+    'the side panel sends RA:LOAD_VERSION when a version is chosen');
+  const optSrc = fs.readFileSync(SRC('options/options.js'), 'utf8');
+  ok(/RAF\.store\.save\(\{[^}]*file/.test(optSrc), 'saving a version stores its resume file');
+  ok(/resumeFile:\s*row\.file/.test(optSrc), 'loading a version in options swaps the active resume file');
+  const bridgeVSrc = fs.readFileSync(SRC('content/bridge.js'), 'utf8');
+  ok(/versions:\s*\(state && state\.versions\)/.test(bridgeVSrc), 'the bridge passes version metadata to the overlay');
+  ok(/load-version/.test(bridgeVSrc), 'the bridge handles an overlay-initiated version switch');
 
   console.log('--- undo (snapshot prior value, one click reverts a bad fill) ---');
   const udom = new JSDOM('<!doctype html><html><body>'
@@ -914,6 +984,25 @@ async function main() {
   ok(/cMapUrl:\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js cMapUrl is extension-local, never a CDN');
   ok(/standardFontDataUrl:\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js standardFontDataUrl is extension-local');
   ok(/workerSrc\s*=\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js worker is the bundled local worker');
+
+  console.log('--- drift guard (architecture invariants) ---');
+  // P0-3: the extension must never use chrome.debugger. The page realm is fed only approved
+  // (fp, value) pairs through a nonce-guarded channel, never raw DOM control.
+  const dbgFiles = allFiles.filter((x) => x.endsWith('.js') && /chrome\.debugger/.test(fs.readFileSync(x, 'utf8')));
+  eq(dbgFiles.length, 0, `no chrome.debugger anywhere in src/${dbgFiles.length ? ' - ' + dbgFiles.map((x) => path.basename(x)).join(', ') : ''}`);
+  // The MAIN world (main.js, fill.js, panel.js) never touches chrome.storage and never sees the
+  // profile: it executes only approved (fp, value) pairs. A leak here would break the isolation
+  // that keeps the profile out of the page realm.
+  const MAIN_FILES = ['content/main.js', 'content/fill.js', 'content/panel.js'];
+  const storageLeaks = MAIN_FILES.filter((f) => /chrome\.storage/.test(fs.readFileSync(SRC(f), 'utf8')));
+  eq(storageLeaks.length, 0, `MAIN-world modules never touch chrome.storage${storageLeaks.length ? ' - ' + storageLeaks.join(', ') : ''}`);
+  const profileLeaks = MAIN_FILES.filter((f) => /\.profile\b|\bstate\.profile\b/.test(fs.readFileSync(SRC(f), 'utf8')));
+  eq(profileLeaks.length, 0, `MAIN-world modules never reference the profile${profileLeaks.length ? ' - ' + profileLeaks.join(', ') : ''}`);
+  // Single renderer: the side panel and the overlay fallback both render through NS.panel.render,
+  // defined once in content/panel.js, so the two UIs can never drift apart.
+  ok(/panel\.render\(/.test(fs.readFileSync(SRC('panel/review.js'), 'utf8')), 'the side panel renders via NS.panel.render');
+  ok(/panel\.render\(/.test(fs.readFileSync(SRC('content/main.js'), 'utf8')), 'the overlay fallback renders via NS.panel.render');
+  ok(/NS\.panel\s*=/.test(fs.readFileSync(SRC('content/panel.js'), 'utf8')), 'content/panel.js defines the single NS.panel renderer');
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

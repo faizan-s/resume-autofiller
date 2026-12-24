@@ -44,10 +44,14 @@
 
   // Overlay fallback: rendered by the bridge's 'open' with serialized proposals attached.
   // A page-realm crash must show on screen, not silently kill the panel.
-  function openOverlay(doc, proposals) {
+  function openOverlay(doc, proposals, versions) {
     try {
       NS.panel.render(doc, proposals || [], {
         keys: NS.schema.fields,
+        versions: versions || [],
+        // Overlay-initiated version switch: route it to the ISOLATED bridge, which asks the service
+        // worker to make it active and re-posts 'open' with the new resume's proposals.
+        onLoadVersion: (id) => { toBridge('load-version', { id }); },
         onKey: (proposal, key) => {
           proposal.key = key;
           proposal.status = key ? 'ready' : 'skip';
@@ -99,7 +103,7 @@
     if (d[CH] === 'nonce') { nonce = d.nonce || null; return; }
     if (!nonce || d.nonce !== nonce) return;   // forged or from a stale instance: drop
     if (d[CH] === 'fill') runFill(d.reqId, d.items || [], d);
-    else if (d[CH] === 'open') openOverlay(document, d.proposals);
+    else if (d[CH] === 'open') openOverlay(document, d.proposals, d.versions);
     else if (d[CH] === 'close') NS.panel.unmount(document);
   });
 

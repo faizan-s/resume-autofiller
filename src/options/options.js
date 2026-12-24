@@ -1,6 +1,9 @@
 // Options: import + parse, the dedicated skills adder, editable profile, learned-mapping table, wipe.
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Sentinel for the free-text choice; it is never stored as a field value.
+const CUSTOM = '__custom__';
+
 const EXT_MIME = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -51,18 +54,44 @@ function renderEditor(profile) {
       // skills live in the dedicated adder, not in a plain text input
       if (f.group !== g || f.derived || f.kind === 'file' || f.key === 'skills') continue;
       const v = profile[f.key] == null ? '' : String(profile[f.key]);
-      html.push(`<label class="fld"><span>${esc(f.label)}${f.blocked ? ' (EEO, opt-in only)' : ''}</span>`
-        + `<input data-key="${f.key}" value="${esc(v)}" /></label>`);
+      html.push(`<label class="fld"><span>${esc(f.label)}${f.blocked ? ' (EEO, opt-in only)' : ''}</span>`);
+      if (f.options) {
+        // A stored value outside the presets keeps its text: Custom is selected and prefilled.
+        const preset = f.options.includes(v);
+        const opts = [`<option value=""${v === '' ? ' selected' : ''}></option>`]
+          .concat(f.options.map((o) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${esc(o)}</option>`))
+          .concat(`<option value="${CUSTOM}"${!preset && v !== '' ? ' selected' : ''}>Custom…</option>`);
+        html.push(`<select data-key="${f.key}">${opts.join('')}</select>`
+          + `<input data-custom-key="${f.key}" value="${preset || v === '' ? '' : esc(v)}"${preset || v === '' ? ' hidden' : ''} />`);
+      } else {
+        html.push(`<input data-key="${f.key}" value="${esc(v)}" />`);
+      }
+      html.push('</label>');
     }
   }
   $('#editor').innerHTML = html.join('');
 }
+
+$('#editor').addEventListener('change', (e) => {
+  if (!e.target || e.target.tagName !== 'SELECT') return;
+  const box = e.target.closest('.fld').querySelector('input[data-custom-key]');
+  if (box) box.hidden = e.target.value !== CUSTOM;
+});
 
 function readEditor() {
   const out = {};
   for (const i of document.querySelectorAll('#editor input[data-key]')) {
     const v = i.value.trim();
     if (v) out[i.dataset.key] = v;
+  }
+  for (const s of document.querySelectorAll('#editor select[data-key]')) {
+    if (s.value === CUSTOM) {
+      const box = s.closest('.fld').querySelector('input[data-custom-key]');
+      const v = box ? box.value.trim() : '';
+      if (v) out[s.dataset.key] = v;
+    } else if (s.value.trim()) {
+      out[s.dataset.key] = s.value.trim();
+    }
   }
   const skills = RAF.skills.join(skillsCtl.tags());
   if (skills) out.skills = skills;
@@ -217,7 +246,7 @@ $('#logTable').addEventListener('click', async (e) => {
 async function renderVersions() {
   let rows = [];
   try { rows = await RAF.store.list(); } catch (e) { rows = []; }
-  $('#verTable tbody').innerHTML = rows.map((r) => `<tr><td>${esc(r.name)}</td>`
+  $('#verTable tbody').innerHTML = rows.map((r) => `<tr><td>${esc(r.name)}${r.file ? ' <span class="badge">file</span>' : ''}</td>`
     + `<td>${new Date(r.savedAt).toLocaleString()}</td>`
     + `<td><button data-id="${r.id}" data-load="1">load</button> <button data-id="${r.id}" class="danger">delete</button></td></tr>`).join('')
     || '<tr><td colspan="3" class="note">No saved versions.</td></tr>';
@@ -226,10 +255,15 @@ async function renderVersions() {
 $('#verSave').addEventListener('click', async () => {
   if (!lastResumeText) { $('#msg').textContent = 'Import a resume first — the version stores its parsed text.'; return; }
   const name = $('#verName').value.trim() || `Resume ${new Date().toLocaleDateString()}`;
-  await RAF.store.save({ name, text: lastResumeText, profile: readEditor() });
+  // Store the resume file with the version so loading it later also restores the upload field.
+  // pendingFile is the just-imported file; a profile save clears it, so fall back to the file in storage.
+  const s = await chrome.storage.local.get(['resumeFile']);
+  const file = pendingFile || s.resumeFile || null;
+  await RAF.store.save({ name, text: lastResumeText, profile: readEditor(), file });
+  await chrome.storage.local.set({ profile: readEditor() });
   $('#verName').value = '';
   renderVersions();
-  $('#msg').textContent = `Saved version "${name}".`;
+  $('#msg').textContent = `Saved version "${name}"${file ? ' with its file' : ''} and made it the active resume.`;
 });
 
 $('#verTable').addEventListener('click', async (e) => {
@@ -242,7 +276,10 @@ $('#verTable').addEventListener('click', async (e) => {
     lastResumeText = row.text;
     renderEditor(row.profile || {});
     mountSkills((row.profile || {}).skills);
-    $('#msg').textContent = `Loaded version "${row.name}".`;
+    // Loading a version makes it the active resume: profile AND its stored file (null if none), so the
+    // resume-upload field attaches the right file. An open panel picks this up on its next refresh.
+    await chrome.storage.local.set({ profile: row.profile || {}, resumeFile: row.file || null });
+    $('#msg').textContent = `Loaded version "${row.name}" - it is now the active resume${row.file ? ' with its file' : ''}.`;
   } else {
     await RAF.store.remove(id);
     renderVersions();

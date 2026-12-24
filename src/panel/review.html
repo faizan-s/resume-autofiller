@@ -8,11 +8,26 @@
   #state { padding: 12px; color: #555; }
   #gap { margin: 12px; padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px; }
   #gap b { display: block; margin-bottom: 6px; }
-  #gap .miss { color: #b3261e; }
+  #gap .verdict { font-weight: 600; margin-bottom: 6px; }
+  #gap .v-strong { color: #2e7d32; }
+  #gap .v-good { color: #558b2f; }
+  #gap .v-partial { color: #ef6c00; }
+  #gap .v-gap { color: #b3261e; }
+  #gap .v-none { color: #666; }
+  #gap .bar { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; margin-bottom: 8px; }
+  #gap .bar .fill { height: 100%; background: #2e7d32; }
+  #gap .miss { color: #b3261e; margin-top: 4px; }
   #gap .have { color: #2e7d32; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #eee; background: #f7f7f7; }
+  #bar button { padding: 4px 10px; border: 1px solid #999; background: #eee; border-radius: 6px; cursor: pointer; font: 12px system-ui; }
+  #barNote { color: #555; font-size: 12px; }
 </style>
 </head>
 <body>
+<div id="bar">
+  <button id="refresh" title="Re-read the saved resume and re-scan this page">&#8635; Refresh</button>
+  <span id="barNote"></span>
+</div>
 <div id="state">Scanning the page…</div>
 <!-- The renderer is shared with the overlay fallback; bare mode strips the overlay chrome. -->
 <script src="../shared/schema.js"></script>

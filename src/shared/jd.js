@@ -29,12 +29,17 @@
 
   // Diff the JD's dictionary skills against the resume's skills: matched = already covered,
   // missing = the gap. Both sides go through skills.keyOf, so spelling variants collapse.
+  // coverage is the fraction of JD skills the resume already has; verdict is a short label the
+  // panel renders as a match card. An empty JD yields verdict 'none' (nothing to compare).
   function gap(jdText, resumeSkills) {
     const jd = NS.skills ? NS.skills.scan(jdText) : [];
     const have = new Set((NS.skills ? NS.skills.parse(resumeSkills) : []).map((s) => NS.skills.keyOf(s)));
     const matched = [], missing = [];
     for (const s of jd) (have.has(NS.skills.keyOf(s)) ? matched : missing).push(s);
-    return { matched, missing };
+    const coverage = jd.length ? matched.length / jd.length : 0;
+    let verdict = 'none';
+    if (jd.length) verdict = coverage >= 0.8 ? 'strong' : coverage >= 0.5 ? 'good' : coverage > 0 ? 'partial' : 'gap';
+    return { matched, missing, coverage, verdict };
   }
 
   NS.jd = { extractText, gap };

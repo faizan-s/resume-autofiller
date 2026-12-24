@@ -39,16 +39,34 @@
     });
   }
 
-  // save({ name, text, profile }) -> the new row (id assigned by the store).
+  // save({ name, text, profile, file }) -> the new row (id assigned by the store). file is
+  // { name, mime, dataUrl } or null; storing it lets a loaded version restore the resume-upload file.
   async function save(entry) {
     const db = await open();
     const row = { name: String(entry.name || 'resume').trim() || 'resume', text: String(entry.text || ''),
-      profile: entry.profile || null, savedAt: Date.now() };
+      profile: entry.profile || null, file: entry.file || null, savedAt: Date.now() };
     return new Promise((resolve, reject) => {
       const req = tx(db, 'readwrite').add(row);
       req.onsuccess = () => resolve({ ...row, id: req.result });
       req.onerror = () => reject(req.error);
     });
+  }
+
+  // get(id) -> the full row, or null. Used by RA:LOAD_VERSION to make one version the active resume.
+  async function get(id) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const req = tx(db, 'readonly').get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  // listMeta() -> [{ id, name, hasFile, savedAt }] newest first. The panel dropdown renders this:
+  // only metadata crosses to the UI, never resume text or file bytes.
+  async function listMeta() {
+    const rows = await list();
+    return rows.map((r) => ({ id: r.id, name: r.name, hasFile: !!r.file, savedAt: r.savedAt }));
   }
 
   async function remove(id) {
@@ -60,6 +78,6 @@
     });
   }
 
-  NS.store = { list, save, remove, DB_NAME, STORE };
+  NS.store = { list, listMeta, get, save, remove, DB_NAME, STORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();

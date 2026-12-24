@@ -202,7 +202,7 @@
         rescan();
         startWatch();
         window.postMessage({ [CH]: 'open', from: 'raf-bridge', nonce: NONCE,
-          proposals: proposals.map(serialize) }, location.origin);
+          proposals: proposals.map(serialize), versions: (state && state.versions) || [] }, location.origin);
         sendResponse({ ok: true });
       } else if (msg.type === 'RA:CLOSE') {
         window.postMessage({ [CH]: 'close', from: 'raf-bridge', nonce: NONCE }, location.origin);
@@ -245,6 +245,19 @@
     } else if (d[CH] === 'undo-req') {
       // Overlay-initiated undo (fallback mode): revert fills here, where the snapshots live.
       if (NS.fill && NS.fill.undoAll) NS.fill.undoAll();
+    } else if (d[CH] === 'load-version') {
+      // Overlay-initiated version switch (fallback mode): make it active via the service worker, then
+      // re-render the overlay with the new resume's proposals. The SW re-primes this bridge too
+      // (RA:STATE); that re-scan is harmless — the re-post below is what refreshes the overlay.
+      (async () => {
+        const out = await chrome.runtime.sendMessage({ type: 'RA:LOAD_VERSION', id: d.id }).catch(() => null);
+        if (out && out.ok && out.state) {
+          state = out.state;
+          rescan();
+          window.postMessage({ [CH]: 'open', from: 'raf-bridge', nonce: NONCE,
+            proposals: proposals.map(serialize), versions: state.versions || [] }, location.origin);
+        }
+      })();
     }
   });
 })();

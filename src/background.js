@@ -12,14 +12,27 @@ const BRIDGE = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/jd.j
 const MAIN_FILES = ['src/shared/schema.js', 'src/shared/format.js', 'src/shared/skills.js', 'src/content/detect.js',
   'src/content/fill.js', 'src/content/panel.js', 'src/content/main.js'];
 
+// MV3 uses chrome.action; Firefox MV2 uses chrome.browserAction. Resolve once so the same
+// background script loads in both builds (scripts/build-firefox.js emits the MV2 manifest).
+const ACTION = chrome.action || chrome.browserAction;
+
+// The resume version store lives in IndexedDB; the service worker imports it so RA:LOAD_VERSION can
+// read a version's profile + file bytes and make it the active resume. Local-only, no network.
+importScripts(chrome.runtime.getURL('src/shared/store.js'));
+
 async function readState() {
   const s = await chrome.storage.local.get(['profile', 'resumeFile', 'learned', 'eeoOptIn', 'qaBank']);
+  // versions is metadata only ({id, name, hasFile, savedAt}) so the panel dropdown never receives
+  // resume text or file bytes. IndexedDB is unavailable in some contexts, so degrade to [].
+  let versions = [];
+  try { versions = await RAF.store.listMeta(); } catch (e) { versions = []; }
   return {
     profile: s.profile || {},
     file: s.resumeFile || null,
     learned: s.learned || {},
     eeoOptIn: !!s.eeoOptIn,
     qaBank: s.qaBank || [],
+    versions,
   };
 }
 
@@ -66,12 +79,12 @@ async function openOverlay(tabId, url) {
 globalThis.__rafTest = { prepare, openOverlay };
 
 async function setBadge(tabId, text) {
-  chrome.action.setBadgeText({ tabId, text });
-  chrome.action.setBadgeBackgroundColor({ tabId, color: '#2e7d32' });
+  ACTION.setBadgeText({ tabId, text });
+  ACTION.setBadgeBackgroundColor({ tabId, color: '#2e7d32' });
 }
 
 // Runs only when no popup is configured; it is a user gesture, so sidePanel.open() may ride it.
-chrome.action.onClicked.addListener(async (tab) => {
+ACTION.onClicked.addListener(async (tab) => {
   if (!tab.id) return;
   const scheme = (tab.url || '').split(':')[0];
   if (scheme !== 'http' && scheme !== 'https') return;   // chrome://, file://, view-source: cannot be scripted
@@ -117,6 +130,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse(await chrome.tabs.sendMessage(msg.tabId, { type: 'RA:CLOSE' }));
     } else if (msg.type === 'RA:PANEL_HELLO' || msg.type === 'RA:EDIT' || msg.type === 'RA:FILL' || msg.type === 'RA:UNDO') {
       sendResponse(await toContent(msg.tabId, msg));
+    } else if (msg.type === 'RA:REFRESH') {
+      // Panel refresh: re-read storage (profile + resumeFile) and re-prime the bridge, which
+      // re-scans and re-pushes. This is how the panel picks up a resume saved/loaded in options.
+      try {
+        const state = await readState();
+        try {
+          await chrome.tabs.sendMessage(msg.tabId, { type: 'RA:STATE', state });
+        } catch (e) {
+          await inject(msg.tabId);
+          await chrome.tabs.sendMessage(msg.tabId, { type: 'RA:STATE', state });
+        }
+        sendResponse({ ok: true, state });
+      } catch (e) {
+        sendResponse({ ok: false });
+      }
+    } else if (msg.type === 'RA:LOAD_VERSION') {
+      // Make a saved version the active resume: write its profile + file bytes to storage, then
+      // re-prime the bridge (same dance as RA:REFRESH) so an open panel picks up the new resume.
+      // tabId comes from the sender for overlay-initiated loads; the side panel sends it explicitly.
+      const tabId = msg.tabId || (sender.tab && sender.tab.id);
+      try {
+        const row = await RAF.store.get(msg.id);
+        if (!row) { sendResponse({ ok: false }); return; }
+        await chrome.storage.local.set({ profile: row.profile || {}, resumeFile: row.file || null });
+        const state = await readState();
+        if (tabId) {
+          try {
+            await chrome.tabs.sendMessage(tabId, { type: 'RA:STATE', state });
+          } catch (e) {
+            await inject(tabId);
+            await chrome.tabs.sendMessage(tabId, { type: 'RA:STATE', state });
+          }
+        }
+        sendResponse({ ok: true, state });
+      } catch (e) {
+        sendResponse({ ok: false });
+      }
     } else {
       sendResponse({ ok: false });
     }

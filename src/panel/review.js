@@ -9,6 +9,7 @@
 (() => {
   const NS = (globalThis.RAF ??= {});
   const stateEl = document.getElementById('state');
+  const barNote = document.getElementById('barNote');
   const rows = new Map();          // fp -> serialized proposal (last push wins)
   let tabId = null;
   let rendered = false;
@@ -19,6 +20,7 @@
   // dictionary lives here in the panel, so the diff never mixes JD text with profile data.
   let jdText = '';
   let resumeSkills = '';
+  let versions = [];   // [{id, name, hasFile, savedAt}] metadata for the version dropdown
 
   function renderGap() {
     if (!jdText || !NS.jd) return;
@@ -30,7 +32,11 @@
       document.body.appendChild(el);
     }
     const list = (xs) => (xs.length ? xs.join(', ') : 'none');
-    el.innerHTML = '<b>Skill gap vs this job description</b>'
+    const pct = Math.round(g.coverage * 100);
+    const VERDICT = { strong: 'Strong match', good: 'Good match', partial: 'Partial match', gap: 'Skill gap', none: 'No skills detected' };
+    el.innerHTML = '<b>Match vs this job description</b>'
+      + `<div class="verdict v-${g.verdict}">${VERDICT[g.verdict]} &mdash; ${pct}% of the JD's skills are covered</div>`
+      + `<div class="bar"><div class="fill" style="width:${pct}%"></div></div>`
       + '<div class="miss">Missing from your resume: ' + list(g.missing) + '</div>'
       + '<div class="have">Already covered: ' + list(g.matched) + '</div>';
   }
@@ -40,7 +46,18 @@
     // gap section works even before any page proposals arrive.
     const st = await send({ type: 'RA:STATE' });
     resumeSkills = (st && st.state && st.state.profile && st.state.profile.skills) || '';
+    versions = (st && st.state && st.state.versions) || [];
     renderGap();
+    document.getElementById('refresh').addEventListener('click', async () => {
+      barNote.textContent = 'Refreshing…';
+      const out = await send({ type: 'RA:REFRESH', tabId });
+      if (out && out.state && out.state.profile) {
+        resumeSkills = out.state.profile.skills || '';
+        versions = out.state.versions || versions;
+        renderGap();
+      }
+      barNote.textContent = '';
+    });
 
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
@@ -55,6 +72,21 @@
     NS.panel.render(document, [...rows.values()], {
       bare: true,
       keys: NS.schema.fields,
+      versions,
+      // Switch the active resume: the service worker writes the version's profile + file to storage
+      // and re-primes the bridge, which re-pushes proposals; the response carries the fresh state.
+      onLoadVersion: async (id) => {
+        barNote.textContent = 'Switching resume version…';
+        const out = await send({ type: 'RA:LOAD_VERSION', tabId, id });
+        if (out && out.ok && out.state) {
+          versions = out.state.versions || versions;
+          resumeSkills = (out.state.profile && out.state.profile.skills) || '';
+          renderGap();
+          barNote.textContent = 'Resume version switched.';
+        } else {
+          barNote.textContent = 'Could not load that version.';
+        }
+      },
       onKey: (p, key) => send({ type: 'RA:EDIT', tabId, fp: p.field.fp, key }),
       onValue: (p, value) => send({ type: 'RA:EDIT', tabId, fp: p.field.fp, value }),
       // The bridge answers with the fill status; its own re-push then refreshes the rows too.
@@ -78,6 +110,7 @@
     if (msg.type !== 'RA:PROPOSALS' || !Array.isArray(msg.proposals)) return;
     for (const p of msg.proposals) rows.set(p.field.fp, p);
     renderAll();
+    barNote.textContent = '';
   });
 
   init();

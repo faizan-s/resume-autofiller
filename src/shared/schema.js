@@ -21,6 +21,7 @@
     { key: 'phone', label: 'Phone', group: 'Contact', kind: 'tel', format: 'phone:us', ac: ['tel', 'tel-national'],
       match: [/\b(phone|telephone|mobile|cell|cellphone)\b/, /\bcontact\s*(number|phone)\b/] },
     { key: 'pronouns', label: 'Pronouns', group: 'Contact', kind: 'text', format: 'text',
+      options: ['he/him', 'she/her', 'they/them', 'he/they', 'she/they', 'Prefer not to say'],
       match: [/\bpronouns?\b/] },
 
     { key: 'addressLine1', label: 'Address line 1', group: 'Address', kind: 'text', format: 'text', ac: ['street-address', 'address-line1'],
@@ -34,6 +35,7 @@
     { key: 'postalCode', label: 'Postal code', group: 'Address', kind: 'text', format: 'location:postalCode', ac: ['postal-code'],
       match: [/\b(zip|postal)\b/] },
     { key: 'country', label: 'Country', group: 'Address', kind: 'text', format: 'location', ac: ['country', 'country-name'],
+      options: ['United States', 'India', 'United Kingdom', 'Canada', 'Australia', 'Pakistan', 'Bangladesh', 'Germany', 'France', 'United Arab Emirates', 'Singapore', 'Japan', 'China', 'Brazil', 'Mexico', 'Nigeria', 'South Africa', 'Philippines', 'Indonesia', 'Netherlands', 'Spain', 'Italy', 'South Korea', 'Saudi Arabia', 'New Zealand'],
       match: [/\bcountry\b/], reject: [/\b(phone|dial|code)\b/] },
 
     { key: 'linkedin', label: 'LinkedIn', group: 'Links', kind: 'url', format: 'url', ac: ['url'],
@@ -60,6 +62,7 @@
     { key: 'requiresSponsorship', label: 'Needs sponsorship', group: 'Work', kind: 'choice', format: 'choice', options: ['Yes', 'No'],
       match: [/\bsponsor/] },
     { key: 'noticePeriod', label: 'Notice period', group: 'Work', kind: 'text', format: 'notice:text',
+      options: ['Immediate', '1 week', '2 weeks', '1 month', '2 months', '3 months'],
       match: [/\bnotice\s*period\b/] },
     { key: 'desiredSalary', label: 'Desired salary', group: 'Work', kind: 'text', format: 'comp:annual',
       match: [/\b(salary|compensation|pay)\b[^.]*\b(expect|desired|require|target|request)/,
@@ -97,14 +100,19 @@
 
     // EEO / demographic: matched for display, never filled unless the user opts in.
     { key: 'gender', label: 'Gender (EEO)', group: 'EEO', kind: 'choice', format: 'choice', blocked: true,
+      options: ['Male', 'Female', 'Non-binary', 'Prefer not to say'],
       match: [/^gender\b/, /\bsex\b/, /\bgender identity\b/] },
     { key: 'race', label: 'Race / ethnicity (EEO)', group: 'EEO', kind: 'choice', format: 'choice', blocked: true,
+      options: ['Asian', 'Black or African American', 'Hispanic or Latino', 'Native American or Alaska Native', 'Native Hawaiian or Pacific Islander', 'White', 'Two or more races', 'Prefer not to say'],
       match: [/\brace\b/, /\bethnicity\b/, /\brace and ethnicity\b/] },
     { key: 'veteranStatus', label: 'Veteran status (EEO)', group: 'EEO', kind: 'choice', format: 'choice', blocked: true,
+      options: ['Veteran', 'Not a veteran', 'Prefer not to say'],
       match: [/\bveteran\b/, /\bveteran status\b/] },
     { key: 'disability', label: 'Disability status (EEO)', group: 'EEO', kind: 'choice', format: 'choice', blocked: true,
+      options: ['Yes', 'No', 'Prefer not to say'],
       match: [/\bdisab\w+/, /\breasonable accommodation\b/] },
     { key: 'nationalOrigin', label: 'National origin (EEO)', group: 'EEO', kind: 'choice', format: 'choice', blocked: true,
+      options: ['American', 'Indian', 'Pakistani', 'Bangladeshi', 'British', 'Canadian', 'Australian', 'German', 'French', 'Filipino', 'Nigerian', 'Brazilian', 'Mexican', 'Japanese', 'Chinese', 'Korean', 'South African', 'Emirati', 'Singapore', 'Dutch', 'Spanish', 'Italian', 'Prefer not to say'],
       match: [/\bnational origin\b/, /\bancestry\b/] },
     { key: 'dob', label: 'Date of birth (EEO)', group: 'EEO', kind: 'date', format: 'date:YYYY-MM', blocked: true,
       match: [/\bdate of birth\b/, /\bbirth date\b/, /\bborn\b/] },
