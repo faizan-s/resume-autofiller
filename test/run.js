@@ -201,15 +201,18 @@ async function main() {
   eq(g1.coverage, 0.25, 'gap: coverage is the matched fraction of JD skills');
   eq(g1.verdict, 'partial', 'gap: 25% coverage is a partial match');
   const g2 = RAF.jd.gap('', 'React');
-  eq(JSON.stringify(g2), '{"matched":[],"missing":[],"coverage":0,"verdict":"none"}', 'gap: empty JD text yields empty lists and a none verdict');
+  eq(JSON.stringify(g2), '{"matched":[],"missing":[],"coverage":0,"verdict":"none","jdCount":0}', 'gap: empty JD text yields empty lists and a none verdict');
   const g3 = RAF.jd.gap('kubernetes, KUBERNETES and k8s', 'Kubernetes');
   eq(JSON.stringify(g3.matched), '["Kubernetes"]', 'gap: matching is case-insensitive and dedupes');
   eq(g3.coverage, 1, 'gap: full coverage is 1');
-  eq(g3.verdict, 'strong', 'gap: full coverage is a strong match');
+  eq(g3.verdict, 'limited', 'gap: a 1-skill JD is too small to call a match, so it is a limited comparison');
   const g4 = RAF.jd.gap('React and Kubernetes', 'React');
-  eq(g4.verdict, 'good', 'gap: half coverage is a good match');
+  eq(g4.verdict, 'limited', 'gap: a 2-skill JD is too small to call a match, so it is a limited comparison');
   const g5 = RAF.jd.gap('Kubernetes', 'React');
   eq(g5.verdict, 'gap', 'gap: zero coverage with a non-empty JD is a skill gap');
+  const g6 = RAF.jd.gap('We need React, Kubernetes, Terraform and Docker.', 'React, Kubernetes, Terraform, Docker');
+  eq(g6.verdict, 'strong', 'gap: a real sample (4 JD skills) with full coverage is still a strong match');
+  eq(g6.jdCount, 4, 'gap: jdCount reports how many JD skills were recognized');
 
   console.log('--- parser (single-column txt) ---');
   const p1 = RAF.parse.resume(fs.readFileSync(FIX('resume.txt'), 'utf8'));
@@ -410,6 +413,36 @@ async function main() {
     value: '', required: false, el: null }], p1, {}, 'x.example.com');
   eq(genderRow[0].key, 'gender', 'Gender select is not firstName');
 
+  console.log('--- matcher: common ATS application questions ---');
+  const mkQ = (fp, label, kind, options) => ({ fp, kind, label, name: '', id: fp,
+    options: (options || []).map((t) => ({ text: t })), context: '', near: '', placeholder: '', ac: '',
+    value: '', required: false, el: null });
+  const qp = RAF.match.build([
+    mkQ('q-elig', 'Are you legally eligible to work in this country?', 'select', ['Yes', 'No']),
+    mkQ('q-related', 'Are you related to anyone working at Acme at present?', 'select', ['Yes', 'No']),
+    mkQ('q-worked', 'Have you worked for Acme before?', 'select', ['Yes', 'No']),
+    mkQ('q-heard', 'How did you hear about us?', 'select', ['LinkedIn', 'Indeed', 'Other']),
+    mkQ('q-localgiven', 'Local Given Name(s)', 'text'),
+    mkQ('q-localfamily', 'Local Family Name', 'text'),
+    mkQ('q-devtype', 'Phone Device Type', 'select', ['Mobile', 'Home', 'Work']),
+    mkQ('q-code', 'Country Phone Code', 'select', ['+1', '+91']),
+  ], p1, {}, 'questions.example.com');
+  const qk = (fp) => qp.find((p) => p.field.fp === fp);
+  eq(qk('q-elig').key, 'workAuthorization', 'legally eligible to work -> workAuthorization');
+  eq(qk('q-elig').value, 'Yes', 'work authorization falls back to its Yes default');
+  eq(qk('q-related').key, 'relatedToEmployee', 'related to anyone working -> relatedToEmployee');
+  eq(qk('q-related').value, 'No', 'related-to-employee falls back to its No default');
+  eq(qk('q-worked').key, 'previouslyEmployed', 'worked before -> previouslyEmployed');
+  eq(qk('q-worked').value, 'No', 'previously-employed falls back to its No default');
+  eq(qk('q-heard').key, 'heardAbout', 'how did you hear about us -> heardAbout');
+  eq(qk('q-heard').status, 'missing', 'heard-about has no default, so it waits for the reviewer');
+  eq(qk('q-localgiven').key, 'localFirstName', 'local given name -> localFirstName, not firstName');
+  eq(qk('q-localgiven').value, p1.firstName, 'local given name falls back to the profile first name');
+  eq(qk('q-localfamily').key, 'localLastName', 'local family name -> localLastName, not lastName');
+  eq(qk('q-localfamily').value, p1.lastName, 'local family name falls back to the profile last name');
+  eq(qk('q-devtype').key, 'phoneDeviceType', 'phone device type -> phoneDeviceType, not phone');
+  eq(qk('q-code').key, 'phoneCountryCode', 'country phone code -> phoneCountryCode, not phone or country');
+
   const learned = { 'greenhouse.example.com': {} };
   learned['greenhouse.example.com'][proposals.find((p) => p.key === 'firstName').field.fp] = 'middleName';
   const second = RAF.match.build(fields, p1, learned, 'greenhouse.example.com');
@@ -534,9 +567,9 @@ async function main() {
   const p4 = RAF.parse.resume(fs.readFileSync(FIX('resume_skills.txt'), 'utf8'));
   eq(RAF.skills.parse(p4.skills).join(', '),
     'Node.js, React, PostgreSQL, Kubernetes, Python, TypeScript, Docker, AWS, CI/CD, Terraform, Grafana, Redis, '
-    + 'Communication, Mentoring, Code Review, GraphQL, Kafka, gRPC, Go',
-    'short forms canonicalize (node.js, postgres, k8s, CI/CD), filler words are dropped, and skills used '
-    + 'inside bullets (Kubernetes, gRPC, GraphQL, Kafka, Go) count as skills too');
+    + 'Go, gRPC, GraphQL, Kafka, Communication, Mentoring, Code Review',
+    'short forms canonicalize (node.js, postgres, k8s, CI/CD), filler words are dropped, skills used inside '
+    + 'bullets count too, and technical skills sort ahead of soft skills');
   eq(RAF.skills.parse('react, React, react').length, 1, 'one skill per entry, case-insensitive dedupe');
   eq(RAF.skills.canonical('node'), 'Node.js', 'bare "node" canonicalizes');
   eq(RAF.skills.canonical('k8s'), 'Kubernetes', 'k8s canonicalizes');
@@ -589,6 +622,9 @@ async function main() {
   ctl.set('postgres, react, node');
   eq(chips().map(chipText).join(', '), 'PostgreSQL, React, Node.js', 're-importing a resume replaces the whole list');
   eq(ctl.tags().join(', '), 'PostgreSQL, React, Node.js', 'the widget hands the list back to the caller');
+  ctl.set('communication, react, docker');
+  eq(chips().map(chipText).join(', '), 'React, Docker, Communication',
+    'the widget sorts technical skills ahead of soft skills on every change');
 
   console.log('--- skills fill (typing them into the site picker, one at a time) ---');
   const sw = fixture('skills_widget_mock.html');
@@ -841,6 +877,12 @@ async function main() {
     ok(RAF.schema.byKey.nationalOrigin.options.includes('Indian'), 'national origin carries the common presets');
     ok(RAF.schema.byKey.pronouns.options.includes('they/them'), 'pronouns carry the common presets');
     ok(RAF.schema.byKey.noticePeriod.options.includes('1 month'), 'notice period carries the common presets');
+    ok(RAF.schema.byKey.heardAbout.options.includes('LinkedIn'), 'heard-about carries the common sources');
+    ok(RAF.schema.byKey.phoneDeviceType.options.includes('Mobile'), 'phone device type carries the common device types');
+    ok(RAF.schema.byKey.phoneCountryCode.options.includes('+1'), 'country phone code carries the common dial codes');
+    eq(RAF.schema.byKey.workAuthorization.default, 'Yes', 'work authorization defaults to Yes');
+    eq(RAF.schema.byKey.relatedToEmployee.default, 'No', 'related-to-employee defaults to No');
+    eq(RAF.schema.byKey.previouslyEmployed.default, 'No', 'previously-employed defaults to No');
     const gsel = od.querySelector('#editor select[data-key="gender"]');
     ok(gsel && Array.from(gsel.options).some((o) => o.textContent === 'Custom…'),
       'a categorical field renders a dropdown ending in a Custom choice');
@@ -863,6 +905,9 @@ async function main() {
     const backBox = back.closest('.fld').querySelector('input[data-custom-key]');
     eq(back.value, '__custom__', 'a stored value outside the presets reopens as Custom');
     eq(backBox.value, 'Ze/Zir', 'and keeps its text, so a parsed value is never lost');
+    renderEditor({});
+    const authSel = od.querySelector('#editor select[data-key="workAuthorization"]');
+    ok(authSel && authSel.value === 'Yes', 'the editor pre-selects the work-authorization default when the profile has none');
     globalThis.window = null;
     globalThis.document = null;
   };
@@ -984,6 +1029,85 @@ async function main() {
   ok(/cMapUrl:\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js cMapUrl is extension-local, never a CDN');
   ok(/standardFontDataUrl:\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js standardFontDataUrl is extension-local');
   ok(/workerSrc\s*=\s*chrome\.runtime\.getURL/.test(parseSrc), 'pdf.js worker is the bundled local worker');
+
+  console.log('--- five fixes: phone pairing, collapsed sections, address, multi-edu, DOB ---');
+
+  // (1) Country-code-aware phone: a form with its own dial-code control gets the national number.
+  const pcm = fixture('phone_code_mock.html');
+  const pcmFields = RAF.detect.scan(pcm.window.document);
+  const pcmProps = RAF.match.build(pcmFields, { ...p1, phone: '+91 98765 43210' }, {}, 'phone.example.com');
+  const pcmPhone = pcmProps.find((p) => p.key === 'phone');
+  const pcmCode = pcmProps.find((p) => p.key === 'phoneCountryCode');
+  eq(pcmCode && pcmCode.key, 'phoneCountryCode', 'country code select -> phoneCountryCode');
+  eq(pcmCode && pcmCode.value, '+91', 'the dial code is derived from the profile phone prefix');
+  eq(pcmPhone && pcmPhone.value, '98765 43210', 'the phone input gets the national number only');
+  // Without a code control the full international format stands (no regression).
+  const noCode = RAF.match.build(fields, { ...p1, phone: '+91 98765 43210' }, {}, 'greenhouse.example.com');
+  eq(noCode.find((p) => p.key === 'phone').value, '+91 98765 43210', 'a single-phone form keeps the full international format');
+
+  // (2) Pre-collapsed sections are revealed before collection.
+  const cm = fixture('collapsed_mock.html');
+  const cd = cm.window.document;
+  const revealed = RAF.detect.revealCollapsed(cd);
+  eq(revealed, 2, 'revealCollapsed reveals the details and the accordion');
+  eq(cd.getElementById('edu-details').open, true, 'a closed <details> holding fields is opened');
+  eq(cd.getElementById('exp-toggle').getAttribute('aria-expanded'), 'true', 'an aria-expanded accordion is expanded');
+  eq(cd.getElementById('exp-panel').hidden, false, 'the aria-controls panel is un-hidden');
+  eq(cd.getElementById('loc-picker').getAttribute('aria-expanded'), 'false', 'a combobox is NOT force-opened');
+  eq(cd.getElementById('hidden-box').style.display, 'none', 'a display:none container is left alone');
+  const cm2 = fixture('collapsed_mock.html');
+  const cmFields = RAF.detect.scan(cm2.window.document);
+  ok(cmFields.some((f) => f.id === 'school'), 'a field inside <details> is detected after scan');
+  ok(cmFields.some((f) => f.id === 'title'), 'a field inside the accordion panel is detected after scan');
+  eq(cm2.window.document.getElementById('edu-details').open, true, 'scan() reveals the <details>');
+
+  // (3) Resume address parsing.
+  const pa = RAF.parse.resume(fs.readFileSync(FIX('resume_address.txt'), 'utf8'));
+  eq(pa.addressLine1, '123 Main Street', 'a street-only line becomes addressLine1');
+  eq(pa.city, 'San Francisco', 'the city line still parses');
+  eq(pa.state, 'CA', 'the state still parses');
+  eq(pa.postalCode, '94105', 'the postal code still parses');
+  const pf = RAF.parse.resume('PRIYA SHARMA\n123 Main Street, San Francisco, CA 94105\npriya@example.com');
+  eq(pf.addressLine1, '123 Main Street', 'a full one-line address yields the street');
+  eq(pf.city, 'San Francisco', 'a full one-line address yields the city');
+  eq(pf.state, 'CA', 'a full one-line address yields the state');
+  const pn = RAF.parse.resume('PRIYA SHARMA\n5 Years of Experience\nSan Francisco, CA 94105\npriya@example.com');
+  eq(pn.addressLine1, undefined, 'a years-of-experience line is not mistaken for a street');
+
+  // (4) Multi-education: highest level ranks across all entries; cards map to education[i].
+  const pm = RAF.parse.resume(fs.readFileSync(FIX('resume_multi_edu.txt'), 'utf8'));
+  eq(pm.highestEducation, "Master's", 'highest education ranks across all entries, not just the first');
+  eq(pm.school, 'Mumbai University', 'the flat school still takes the first entry');
+  eq(pm.education.length, 2, 'both education entries are kept');
+  const ecm = fixture('education_cards_mock.html');
+  const ecmFields = RAF.detect.scan(ecm.window.document);
+  const ecmProps = RAF.match.build(ecmFields, { education: [
+    { school: 'Mumbai University', degree: 'Bachelor of Technology' },
+    { school: 'Stanford University', degree: 'Master of Science' },
+  ] }, {}, 'edu.example.com');
+  const s0 = ecmProps.find((p) => p.field.id === 's0');
+  const s1 = ecmProps.find((p) => p.field.id === 's1');
+  eq(s0 && s0.key, 'school', 'card 0 school -> school');
+  eq(s0 && s0.cardIndex, 0, 'card 0 is index 0');
+  eq(s0 && s0.value, 'Mumbai University', 'card 0 school takes education[0]');
+  eq(s1 && s1.cardIndex, 1, 'card 1 is index 1');
+  eq(s1 && s1.value, 'Stanford University', 'card 1 school takes education[1]');
+
+  // (5) Date of birth: parsed, normalized to YYYY-MM-DD, and filled into a native date input.
+  eq(RAF.format.apply('15/07/1990', 'date:YYYY-MM-DD'), '1990-07-15', 'a day-first date normalizes to YYYY-MM-DD');
+  eq(RAF.format.apply('July 15, 1990', 'date:YYYY-MM-DD'), '1990-07-15', 'a month-name date normalizes to YYYY-MM-DD');
+  eq(RAF.format.apply('1990-07-15', 'date:YYYY-MM-DD'), '1990-07-15', 'YYYY-MM-DD is idempotent');
+  const pdb = RAF.parse.resume('PRIYA SHARMA\nDate of birth: 15/07/1990\nSan Francisco, CA 94105\npriya@example.com');
+  eq(pdb.dob, '15/07/1990', 'a DOB line is parsed from the resume');
+  const dobFixture = fixture('greenhouse_mock.html');
+  const dobDoc = dobFixture.window.document;
+  const dobFields = RAF.detect.scan(dobDoc);
+  const dobProps = RAF.match.build(dobFields, { ...p1, dob: '15/07/1990' }, {}, 'greenhouse.example.com', { eeoOptIn: true });
+  const dobP = dobProps.find((p) => p.field.id === 'dob');
+  eq(dobP && dobP.key, 'dob', 'date of birth -> dob');
+  eq(dobP && dobP.value, '1990-07-15', 'the dob value is normalized to YYYY-MM-DD');
+  eq(RAF.fill.fillField(dobP.field, dobP.value, { eeoOptIn: true, key: 'dob' }), 'filled', 'a native date input fills via applyText');
+  eq(dobDoc.getElementById('dob').value, '1990-07-15', 'the dob value landed as YYYY-MM-DD');
 
   console.log('--- drift guard (architecture invariants) ---');
   // P0-3: the extension must never use chrome.debugger. The page realm is fed only approved

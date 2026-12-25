@@ -53,7 +53,7 @@ function renderEditor(profile) {
     for (const f of RAF.schema.fields) {
       // skills live in the dedicated adder, not in a plain text input
       if (f.group !== g || f.derived || f.kind === 'file' || f.key === 'skills') continue;
-      const v = profile[f.key] == null ? '' : String(profile[f.key]);
+      const v = profile[f.key] == null || profile[f.key] === '' ? String(f.default || '') : String(profile[f.key]);
       html.push(`<label class="fld"><span>${esc(f.label)}${f.blocked ? ' (EEO, opt-in only)' : ''}</span>`);
       if (f.options) {
         // A stored value outside the presets keeps its text: Custom is selected and prefilled.

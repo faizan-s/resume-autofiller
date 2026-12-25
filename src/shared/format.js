@@ -25,28 +25,48 @@
     return raw;
   }
 
+  // National number for a form that carries its own dial-code control: the prefix is dropped and the
+  // remainder is formatted the way that country writes it locally (India: 98765 43210, US: (415) 555-0123).
+  // Anything else is returned unchanged, so a value is never mangled.
+  function national(value) {
+    const raw = str(value).trim();
+    if (!raw) return raw;
+    let d = digits(raw);
+    if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+    else if (d.length === 11 && d.startsWith('1')) d = d.slice(1);
+    if (/^[6-9]\d{9}$/.test(d)) return `${d.slice(0, 5)} ${d.slice(5)}`;
+    if (/^[2-9]\d{9}$/.test(d)) return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+    return raw;
+  }
+
   const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
   function parseDate(raw) {
     let m = raw.match(/^(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?/);
-    if (m) return { year: +m[1], month: m[2] ? +m[2] : null };
+    if (m) return { year: +m[1], month: m[2] ? +m[2] : null, day: m[3] ? +m[3] : null };
     m = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
     // DD/MM/YYYY when the first part can only be a day (>12); otherwise month-first (MM/DD/YYYY).
-    if (m) return { year: +m[3], month: +m[1] > 12 ? +m[2] : +m[1] };
+    if (m) return { year: +m[3], month: +m[1] > 12 ? +m[2] : +m[1], day: +m[1] > 12 ? +m[1] : +m[2] };
     m = raw.match(/^(\d{1,2})[-/.](\d{4})/);
-    if (m) return { year: +m[2], month: +m[1] };
+    if (m) return { year: +m[2], month: +m[1], day: null };
+    m = raw.match(/^([A-Za-z]{3,9})\.?,?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/);
+    if (m) { const mo = MONTHS[m[1].slice(0, 3).toLowerCase()]; if (mo) return { year: +m[3], month: mo, day: +m[2] }; }
     m = raw.match(/^([A-Za-z]{3,9})\.?,?\s+(\d{4})/);
-    if (m) { const mo = MONTHS[m[1].slice(0, 3).toLowerCase()]; if (mo) return { year: +m[2], month: mo }; }
+    if (m) { const mo = MONTHS[m[1].slice(0, 3).toLowerCase()]; if (mo) return { year: +m[2], month: mo, day: null }; }
     m = raw.match(/^(\d{4})$/);
-    if (m) return { year: +m[1], month: null };
+    if (m) return { year: +m[1], month: null, day: null };
     return null;
   }
-  // fmt: YYYY | YYYY-MM | MM/YYYY. A bare year stays a bare year — 2016 never becomes 01/01/2016.
+  // fmt: YYYY | YYYY-MM | YYYY-MM-DD | MM/YYYY. A bare year stays a bare year — 2016 never becomes 01/01/2016.
   function date(value, fmt) {
     const raw = str(value).trim();
     if (!raw) return raw;
     const p = parseDate(raw);
     if (!p) return raw;
     const y = String(p.year);
+    if (fmt === 'YYYY-MM-DD') {
+      if (p.day) return `${y}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+      return p.month ? `${y}-${String(p.month).padStart(2, '0')}` : y;   // no day: best-effort; a native date input rejects YYYY-MM
+    }
     if (fmt === 'YYYY-MM') return p.month ? `${y}-${String(p.month).padStart(2, '0')}` : y;
     if (fmt === 'MM/YYYY') return p.month ? `${String(p.month).padStart(2, '0')}/${y}` : y;
     return y;   // YYYY (and the default)
@@ -127,6 +147,6 @@
     }
   }
 
-  NS.format = { hintFor, apply, phone, date, location, splitLocation, compensation, notice };
+  NS.format = { hintFor, apply, phone, date, location, splitLocation, compensation, notice, national };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();

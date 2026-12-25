@@ -1,0 +1,10 @@
+PRIYA SHARMA
+San Francisco, CA 94105
+priya.sharma@example.com | (415) 555-0123
+
+EDUCATION
+Bachelor of Technology in Information Technology, Mumbai University, 2016
+Master of Science in Computer Science, Stanford University, 2019
+
+EXPERIENCE
+Software Engineer — Acme Technologies, Inc. (Mar 2021 - Present)

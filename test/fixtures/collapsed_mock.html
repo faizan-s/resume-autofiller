@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+  <body>
+    <h1>Apply</h1>
+    <!-- Pre-collapsed education: a closed <details> holding fields. -->
+    <details id="edu-details">
+      <summary>Education</summary>
+      <label for="school">School</label><input id="school" name="school" />
+      <label for="degree">Degree</label><input id="degree" name="degree" />
+    </details>
+    <!-- Pre-collapsed experience: an aria-expanded accordion with a hidden panel. -->
+    <button type="button" id="exp-toggle" aria-expanded="false" aria-controls="exp-panel">Experience</button>
+    <div id="exp-panel" hidden>
+      <label for="title">Job Title</label><input id="title" name="job_title" autocomplete="organization-title" />
+      <label for="company">Company</label><input id="company" name="company" autocomplete="organization" />
+    </div>
+    <!-- A combobox must NOT be force-opened by revealCollapsed. -->
+    <div role="combobox" id="loc-picker" aria-expanded="false" aria-controls="loc-list" class="picker">
+      <input role="combobox" id="loc" name="work_location" aria-label="Willing to relocate?" aria-controls="loc-list" />
+    </div>
+    <ul id="loc-list" role="listbox" hidden><li role="option">Yes</li><li role="option">No</li></ul>
+    <!-- A display:none container must stay hidden (revealCollapsed never touches display). -->
+    <div id="hidden-box" style="display:none"><label for="hb">Hidden</label><input id="hb" name="hidden_field" /></div>
+  </body>
+</html>

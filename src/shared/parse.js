@@ -92,13 +92,41 @@
 
   const normalizeUrl = (u) => (/^https?:\/\//i.test(u) ? u : 'https://' + u).replace(/[.,;]+$/, '');
 
+  // Street suffixes mark the end of a street name ("123 Main St"), so a street line or a full
+  // "street, city, ST ZIP" header line can be pulled into the address fields.
+  const STREET_RE = /^\d{2,6}\s+[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*)*\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Ter|Terrace|Pkwy|Parkway|Hwy|Highway|Sq|Square|Cir|Circle)\.?$/i;
+  const FULL_ADDR_RE = /^(\d{2,6}\s+[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*)*\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Ter|Terrace|Pkwy|Parkway|Hwy|Highway|Sq|Square|Cir|Circle))\.?,\s*(.+)$/i;
+
   function findLocation(lines) {
+    const out = {};
     for (const raw of lines.slice(0, 12)) {
       const line = squash(raw);
+      if (!line || /@/.test(line)) continue;
+      // Full address on one line: "123 Main St, San Francisco, CA 94105".
+      const full = line.match(FULL_ADDR_RE);
+      if (full) {
+        out.addressLine1 = full[1].trim();
+        const us = full[2].match(/^([A-Z][A-Za-z .'-]{1,30}),\s*([A-Z]{2})(?:\s+(\d{5}(?:-\d{4})?))?$/);
+        if (us) { out.city = us[1].trim(); out.state = us[2]; out.postalCode = us[3] || ''; }
+        break;
+      }
+      // Street-only line: "123 Main St" (the city line usually follows on the next line).
+      if (STREET_RE.test(line)) { if (!out.addressLine1) out.addressLine1 = line; continue; }
       const us = line.match(/^([A-Z][A-Za-z .'-]{1,30}),\s*([A-Z]{2})(?:\s+(\d{5}(?:-\d{4})?))?$/);
-      if (us) return { city: us[1].trim(), state: us[2], postalCode: us[3] || '' };
+      if (us) { out.city = us[1].trim(); out.state = us[2]; out.postalCode = us[3] || ''; break; }
       const generic = line.match(/^([A-Z][A-Za-z .'-]{1,30}),\s*([A-Z][A-Za-z .'-]{1,30})$/);
-      if (generic && !/@/.test(line)) return { city: generic[1].trim(), country: generic[2].trim() };
+      if (generic) { out.city = generic[1].trim(); out.country = generic[2].trim(); break; }
+    }
+    return out;
+  }
+
+  // Date of birth, when the resume states it ("DOB: 15/07/1990", "Date of birth: July 15, 1990").
+  // Stored raw; the schema's date:YYYY-MM-DD hint normalizes it at fill time.
+  const DOB_RE = /\b(?:dob|date\s*of\s*birth|birth\s*date|born\s*on)\s*:?\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})/i;
+  function findDob(lines) {
+    for (const raw of lines.slice(0, 20)) {
+      const m = squash(raw).match(DOB_RE);
+      if (m) return { dob: m[1] };
     }
     return {};
   }
@@ -155,13 +183,16 @@
     const degree = pick('degree'); if (degree) out.degree = degree;
     const major = pick('major'); if (major) out.major = major;
     const gradYear = pick('graduationYear'); if (gradYear) out.graduationYear = gradYear;
-    if (out.degree) {
-      const d = out.degree;
-      out.highestEducation = /ph\.?d|doctor/i.test(d) ? 'Doctorate'
-        : /master|mba|m\.?s\.?|m\.?a\.?/i.test(d) ? "Master's"
-        : /bachelor|b\.?s\.?|b\.?a\.?/i.test(d) ? "Bachelor's"
-        : /associate/i.test(d) ? 'Associate' : 'High School';
-    }
+    // Rank across every education entry, not just the first degree, so a resume listing a Master's
+    // after a Bachelor's still reports the highest level.
+    const rank = (d) => /ph\.?d|doctor/i.test(d) ? 4
+      : /master|mba|m\.?s\.?|m\.?a\.?/i.test(d) ? 3
+      : /bachelor|b\.?s\.?|b\.?a\.?/i.test(d) ? 2
+      : /associate/i.test(d) ? 1 : 0;
+    const LEVELS = ['High School', 'Associate', "Bachelor's", "Master's", 'Doctorate'];
+    let best = -1;
+    for (const e of entries) if (e.degree) best = Math.max(best, rank(e.degree));
+    if (best >= 0) out.highestEducation = LEVELS[best];
     return out;
   }
 
@@ -223,6 +254,7 @@
     const profile = {
       ...findName(raw),
       ...findLocation(raw),
+      ...findDob(raw),
       ...findLinks(flat),
       ...education(raw, marks),
       ...experience(body, marks, raw),

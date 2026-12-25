@@ -246,8 +246,35 @@
     for (const el of root.querySelectorAll('*')) if (el.shadowRoot) collect(el.shadowRoot, out);
   }
 
+  // Pre-collapsed sections: ATS forms hide education/experience behind <details> or aria-expanded
+  // accordions, and the visible() gate in scan() would skip their fields. Reveal only the containers
+  // that actually hold a field, so the page is not needlessly mutated and honeypot detection (which
+  // relies on display/opacity, untouched here) still works. Idempotent, so SPA re-scans are safe.
+  function revealCollapsed(root) {
+    let n = 0;
+    const hasField = (el) => !!el && !!el.querySelector('input, select, textarea, [contenteditable=true]');
+    const findById = (r, id) => (r.getElementById ? r.getElementById(id) : r.querySelector(`[id="${id}"]`));
+    const walk = (r) => {
+      for (const d of r.querySelectorAll('details')) {
+        if (!d.open && hasField(d)) { d.open = true; n++; }
+      }
+      for (const b of r.querySelectorAll('[aria-expanded="false"]')) {
+        if (b.getAttribute('role') === 'combobox') continue;
+        const ctl = b.getAttribute('aria-controls');
+        const panel = ctl ? findById(r, ctl) : null;
+        if (!hasField(panel) && !hasField(b)) continue;
+        b.setAttribute('aria-expanded', 'true');
+        if (panel) { panel.hidden = false; panel.style.display = ''; n++; }
+      }
+      for (const el of r.querySelectorAll('*')) if (el.shadowRoot) walk(el.shadowRoot);
+    };
+    walk(root.nodeType ? root : root.ownerDocument.documentElement);
+    return n;
+  }
+
   function scan(root) {
     const start = root.nodeType ? root : root.ownerDocument.documentElement;
+    revealCollapsed(start);
     const nodes = [];
     collect(start, nodes);
     const groups = new Map();
@@ -269,7 +296,7 @@
     return out;
   }
 
-  NS.detect = { scan, visible, styleHidden, hash, scopeOf, labelOf, describe, norm, clean, cardIndexOf };
+  NS.detect = { scan, visible, styleHidden, hash, scopeOf, labelOf, describe, norm, clean, cardIndexOf, revealCollapsed };
   if (typeof module !== 'undefined' && module.exports) module.exports = NS;
 })();
 

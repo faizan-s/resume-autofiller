@@ -54,6 +54,11 @@
   // longest first, so 'PostgreSQL' wins over 'SQL' and 'Node.js' over 'Node'
   const LONG_FIRST = SUGGESTIONS.slice().sort((a, b) => b.length - a.length);
 
+  // Soft skills sort last so technical skills land first when a site's picker caps the list.
+  const SOFT = new Set(['Agile', 'Scrum', 'Kanban', 'Technical Leadership', 'Mentoring', 'Code Review',
+    'Problem Solving', 'Communication', 'Cross-functional Collaboration'].map(keyOf));
+  const rank = (s) => (SOFT.has(keyOf(s)) ? 1 : 0);
+
   const HEADING = /^(experience|work\s+experience|employment|professional\s+experience|education|skills|technical\s+skills|core\s+competencies|soft\s+skills|programming\s+languages|tools|projects|certifications?|summary|profile|contact|languages|awards|publications|volunteer(ing)?|interests|references|activities)\b/i;
   const SKILL_HEAD = /^(technical|core|key|soft|hard|web|front\s*end|back\s*end|programming|relevant)?\s*(skills|competencies)\b$|^tools$/i;
   // lines like "Languages:" label a list of spoken languages, not skills
@@ -113,10 +118,17 @@
         else { const f = freeSkill(tok); if (f) push(f); }
       }
     }
-    // skills used inside bullets/summary still count: a Kubernetes-based pipeline is a Kubernetes skill
+    // skills used inside bullets/summary still count: a Kubernetes-based pipeline is a Kubernetes skill.
+    // Scan in resume order (first-occurrence offset), not dictionary order, so the list reads naturally.
     const flat = lines.join(' ');
-    for (const p of LONG_FIRST) if (PHRASE.get(p).test(flat)) push(p);
-    return out;
+    const found = [];
+    for (const p of LONG_FIRST) {
+      const i = flat.search(PHRASE.get(p));
+      if (i >= 0) found.push([i, p]);
+    }
+    found.sort((a, b) => a[0] - b[0]).forEach(([, p]) => push(p));
+    // technical skills first, soft skills last; order within each group is resume order
+    return out.sort((a, b) => rank(a) - rank(b));
   }
 
   // Dictionary phrase scan: canonical skills mentioned anywhere in text (word boundaries, longest
@@ -169,7 +181,7 @@
       }
     }
 
-    function commit() { onChange && onChange(tags.slice()); paint(); }
+    function commit() { tags.sort((a, b) => rank(a) - rank(b)); onChange && onChange(tags.slice()); paint(); }
 
     // One skill at a time, canonicalized, no duplicates, no list separators inside a chip.
     function add(t) {

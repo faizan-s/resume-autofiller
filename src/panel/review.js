@@ -33,9 +33,11 @@
     }
     const list = (xs) => (xs.length ? xs.join(', ') : 'none');
     const pct = Math.round(g.coverage * 100);
-    const VERDICT = { strong: 'Strong match', good: 'Good match', partial: 'Partial match', gap: 'Skill gap', none: 'No skills detected' };
+    const VERDICT = { strong: 'Strong match', good: 'Good match', partial: 'Partial match', limited: 'Limited comparison', gap: 'Skill gap', none: 'No skills detected' };
+    // show the sample size so a 100%-of-1 JD does not read as a clean sweep
+    const detail = g.jdCount ? `${pct}% of ${g.jdCount} detected JD skill${g.jdCount === 1 ? '' : 's'}` : 'nothing to compare';
     el.innerHTML = '<b>Match vs this job description</b>'
-      + `<div class="verdict v-${g.verdict}">${VERDICT[g.verdict]} &mdash; ${pct}% of the JD's skills are covered</div>`
+      + `<div class="verdict v-${g.verdict}">${VERDICT[g.verdict]} &mdash; ${detail}</div>`
       + `<div class="bar"><div class="fill" style="width:${pct}%"></div></div>`
       + '<div class="miss">Missing from your resume: ' + list(g.missing) + '</div>'
       + '<div class="have">Already covered: ' + list(g.matched) + '</div>';

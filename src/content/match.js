@@ -124,7 +124,22 @@
     }
     const card = cardValueFor(key, profile, cardIndex);
     if (card != null) return card;
-    const v = profile[key];
+    let v = profile[key];
+    if (v == null || v === '') {
+      // Localized name fields fall back to the Latin-script name; choice fields fall back to their schema default.
+      if (key === 'localFirstName') v = profile.firstName;
+      else if (key === 'localLastName') v = profile.lastName;
+      else if (key === 'phoneCountryCode' && profile.phone) {
+        // Derive the dial code from the profile phone's +XX prefix so a code select gets filled even
+        // when the profile carries no explicit phoneCountryCode.
+        const m = String(profile.phone).match(/^\+(\d{1,3})\b/);
+        if (m) v = `+${m[1]}`;
+      }
+      else {
+        const def = NS.schema.byKey[key];
+        if (def && def.default != null) return String(def.default);
+      }
+    }
     return v == null ? '' : String(v);
   }
 
@@ -135,7 +150,7 @@
     const saved = (learned || {})[scope] || (learned || {})[String(scope).split('/')[0]] || {};
     const threshold = opts.threshold || 0.45;
 
-    return fields.map((f) => {
+    const out = fields.map((f) => {
       // P0-3: the blocklist runs before the learned override, so a remap can never un-block a
       // sensitive field, and hard-blocked fields are never presented for filling at all.
       const sens = sensitiveReason(f);
@@ -182,6 +197,15 @@
         prefilled: !!f.value,
       };
     });
+
+    // Country-code-aware phone: when the form carries its own dial-code control, the phone input gets
+    // the national number only — the code control carries the prefix. Without a code control the full
+    // international format stands, so single-phone forms behave exactly as before.
+    const phoneP = out.find((p) => p.key === 'phone' && p.value && !p.blocked);
+    const codeP = out.find((p) => p.key === 'phoneCountryCode');
+    if (phoneP && codeP && NS.format) phoneP.value = NS.format.national(phoneP.value);
+
+    return out;
   }
 
   NS.match = { build, valueFor, scoreField, sensitiveReason, SENSITIVE, AC, norm };
