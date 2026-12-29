@@ -39,6 +39,15 @@ Beyond the profile and skills, the options page carries four local-only helpers 
 - **Encrypted backup** — export your profile, learned mappings, question bank, and application log as one **AES-GCM** encrypted file (PBKDF2, 200k iterations, per-export salt and IV), unlocked by a passphrase you choose. Restore it on another machine. The file is saved by you and never leaves your control — it is a local file, not a network call, so the zero-network invariant holds.
 - **Danger zone** — wipe all local data (profile, resume file, learned mappings, question bank, application log) in one click.
 
+## Technical highlights
+
+- **Framework-safe filling:** values are written with native input setters, so React's change tracking fires, and each fill is verified afterwards. Fields that didn't take are reported as needs-manual, never as success.
+- **Isolated review panel:** the panel is a Shadow DOM component, kept apart from the host page.
+- **Split worlds:** only the ISOLATED-world bridge touches chrome.* APIs. The MAIN-world entry handles the page.
+- **Detection beyond labels:** it covers label[for], wrapped labels, aria-label and aria-labelledby, fieldset legends, open shadow roots and table-cell layouts, and it works on any ATS because detection is structure-based, not host-based.
+- **Learned corrections:** a mapping you correct is stored per host and wins over the default ontology next time.
+- **Tested without a framework:** a jsdom suite runs with npm test, and a separate browser page covers the DataTransfer file-attach path that jsdom can't run.
+
 ## Installation
 
 1. Open `chrome://extensions` (or `edge://extensions`).
